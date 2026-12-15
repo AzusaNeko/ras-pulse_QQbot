@@ -233,6 +233,7 @@ export class JsonStore implements StateStore {
         },
         subscriptions: (parsed.subscriptions ?? []).map((subscription) => ({
           ...subscription,
+          searchMode: subscription.searchMode ?? 'normal',
           monitorUpdates: typeof subscription.monitorUpdates === 'boolean' ? subscription.monitorUpdates : true,
           windowsNotificationsEnabled: typeof subscription.windowsNotificationsEnabled === 'boolean' ? subscription.windowsNotificationsEnabled : true
         })),

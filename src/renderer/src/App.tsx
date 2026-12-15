@@ -1,3 +1,4 @@
+import { modeNames, parseCategory, type SearchMode } from '../../shared/search-mode'
 import { useEffect, useMemo, useState, type FormEvent, type JSX, type ReactNode } from 'react'
 import type { AppSnapshot, BarkConfig, BarkDeviceConfig, BulkSubscriptionPatch, FavoriteItem, LogEntry, MercariItem, MonitorStatus, NewSubscription, QQBotAccount, QQBotConfig, QQBotTarget, SaveBarkConfigInput, Subscription } from '../../shared/types'
 import { countSpeedSlots, speedTier, NORMAL_INTERVALS, FAST_INTERVAL_MS, ULTRA_FAST_INTERVAL_MS } from '../../shared/intervals'
@@ -54,7 +55,7 @@ function ItemCard({ item, favorite, onFavorite, onDelete }: { item: MercariItem;
         <img src={item.thumbnail} alt="" onLoad={() => setImageStatus('ready')} onError={() => setImageStatus('failed')} />
       </div>
       <div className="item-copy">
-        <div className="item-topline"><span className={`keyword-pill ${item.discoveryType === 'updated' ? 'updated' : item.discoveryType === 'offline' ? 'offline' : ''}`}>{item.keyword} · {item.discoveryType === 'baseline' ? '初始结果' : item.discoveryType === 'updated' ? '旧商品更新' : item.discoveryType === 'offline' ? '离线期间上新' : '上新'}</span><span className="item-times"><time title="Mercari 搜索结果使用的排序参考时间；卖家编辑旧商品时可能变新。">{times.search}</time><time>{times.original}</time></span></div>
+        <div className="item-topline"><span className={`keyword-pill ${item.discoveryType === 'updated' ? 'updated' : item.discoveryType === 'offline' ? 'offline' : ''}`}>{item.keyword} · {item.discoveryType === 'baseline' ? '初始结果' : item.discoveryType === 'updated' ? '旧商品更新' : item.discoveryType === 'offline' ? '离线期间上新' : '上新'}</span><span className="item-times"><time title="Mercari 搜索结果使用的排序参考时间；卖家编辑旧商品时可能变新。">{times.search}</time><time>{times.original}</time>{item.timing && <time title={`请求发出 ${new Date(item.timing.requestAt).toLocaleTimeString()} · 收到响应头 ${item.timing.responseAt - item.timing.requestAt} ms · 读取正文 ${item.timing.parsedAt - item.timing.responseAt} ms${item.timing.alertAt ? ' · 校验至触发提醒 ' + (item.timing.alertAt - item.timing.parsedAt) + ' ms' : ''}`}>请求至{item.timing.alertAt ? '提醒' : '解析'} {(item.timing.alertAt ?? item.timing.parsedAt) - item.timing.requestAt} ms</time>}</span></div>
         <strong>{item.name}</strong>
         {item.discoveryType === 'updated' && <small className="item-update-summary">更新：{item.updateSummary ?? '卖家编辑了商品信息'}</small>}
         <div className="item-bottom"><div><b>{price(item.price)}</b><i className={`sale-type ${item.isAuction === true ? 'auction' : ''}`}>{item.isAuction === true ? '拍卖商品' : item.isAuction === false ? '直售商品' : '煤炉直售类'}</i>{sold && <i className="listing-status sold">已售</i>}</div><span>打开商品 ↗</span></div>
@@ -109,6 +110,45 @@ function IntervalOptions({ ultraDisabled, fastDisabled, ordinaryOnly }: {
   </>
 }
 
+function SearchFields({ mode, category, setMode, setCategory }: {
+  mode: SearchMode
+  category: string
+  setMode: (value: SearchMode) => void
+  setCategory: (value: string) => void
+}): JSX.Element {
+  return <div className="mode-fields">
+    <select aria-label="搜索模式" value={mode} onChange={e => setMode(e.target.value as SearchMode)}>
+      {Object.entries(modeNames).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+    </select>
+    {mode === 'category' && <input aria-label="分类 ID 或链接" value={category}
+      onChange={e => setCategory(e.target.value)} placeholder="分类 ID 或煤炉分类链接，如 1289" />}
+    <small>{mode === 'category'
+      ? category && !parseCategory(category) ? '请填单个正整数或 jp.mercari.com 分类搜索链接' : '分类内按标题过滤，空格分词，全部命中'
+      : mode === 'web' ? '按关键词查询，使用官网第二次搜索的公开选项' : '按关键词查询，沿用原有搜索方式'}</small>
+  </div>
+}
+
+function TaskMode({ item, onChange }: { item: Subscription; onChange: (id: string, patch: Partial<Subscription>) => void }): JSX.Element {
+  const [editing, setEditing] = useState(false)
+  const [mode, setMode] = useState<SearchMode>(item.searchMode ?? 'normal')
+  const [category, setCategory] = useState(String(item.categoryId ?? ''))
+  const categoryId = mode === 'category' ? parseCategory(category) : undefined
+  const label = modeNames[item.searchMode ?? 'normal'] + (item.categoryId ? ' · ' + item.categoryId : '')
+  if (item.wholeCategory) return <span className="mode-label">{label} · 全部商品</span>
+  if (!editing) return <button type="button" className="mode-label" onClick={() => {
+    setMode(item.searchMode ?? 'normal')
+    setCategory(String(item.categoryId ?? ''))
+    setEditing(true)
+  }}>{label} · 切换</button>
+  return <div className="mode-editor">
+    <SearchFields mode={mode} category={category} setMode={setMode} setCategory={setCategory} />
+    <small>切换后保留动态，重新同步首批商品，不发送首批提醒。</small>
+    <button className="secondary-button" type="button" disabled={mode === 'category' && !categoryId}
+      onClick={() => { onChange(item.id, { searchMode: mode, categoryId }); setEditing(false) }}>保存模式</button>
+    <button className="text-button" type="button" onClick={() => setEditing(false)}>取消</button>
+  </div>
+}
+
 function SubscriptionCard({ item, qqTargets, ultraFastAtCapacity, fastAtCapacity, initialSyncing, dragging, dropTarget, onDragStart, onDragEnter, onDragEnd, onDrop, onChange, onResync, onDelete, onCheck }: {
   item: Subscription
   qqTargets: QQBotTarget[]
@@ -148,6 +188,7 @@ function SubscriptionCard({ item, qqTargets, ultraFastAtCapacity, fastAtCapacity
           <div className="subscription-title"><h3>{item.keyword}</h3><span className={`status-label ${initialSyncing ? 'initial-sync' : ''}`}>{initialSyncing ? '初始同步中' : item.cooldownUntil && item.cooldownUntil > Date.now() ? '冷却中' : statusLabels[item.status]}</span></div>
           <small title={item.error}>{item.error ? item.error : initialSyncing ? '正在确认首次展示商品，期间不会发送通知' : `上次成功：${timeAgo(item.lastSuccessAt)}`}</small>
           {detailsExpanded && <div className="subscription-details">
+            <TaskMode item={item} onChange={onChange} />
             <p>
               {item.excludeKeyword && `排除：${item.excludeKeyword} · `}
               {item.minPrice != null || item.maxPrice != null
@@ -205,9 +246,13 @@ function FavoriteCard({ item, onRemove }: { item: FavoriteItem; onRemove: (id: s
   </article>
 }
 
-function AddMonitor({ defaultInterval, onAdd }: { defaultInterval: number; onAdd: (value: NewSubscription) => Promise<void> }): JSX.Element {
+function AddMonitor({ defaultInterval, onAdd }: { defaultInterval: number; onAdd: (value: NewSubscription) => Promise<boolean> }): JSX.Element {
   const [expanded, setExpanded] = useState(false)
+  const [mode, setMode] = useState<SearchMode>('normal')
+  const [category, setCategory] = useState('')
   const [keyword, setKeyword] = useState('')
+  const categoryId = mode === 'category' ? parseCategory(category) : undefined
+  const valid = mode === 'category' ? !!categoryId : !!keyword.trim()
   const [excludeKeyword, setExcludeKeyword] = useState('')
   const [minPrice, setMinPrice] = useState('')
   const [maxPrice, setMaxPrice] = useState('')
@@ -218,11 +263,11 @@ function AddMonitor({ defaultInterval, onAdd }: { defaultInterval: number; onAdd
 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault()
-    if (!keyword.trim()) return
+    if (!valid) return
     setBusy(true)
     try {
-      await onAdd({
-        keyword,
+      const added = await onAdd({
+        searchMode: mode, categoryId, keyword,
         excludeKeyword,
         minPrice: minPrice ? Number(minPrice) : undefined,
         maxPrice: maxPrice ? Number(maxPrice) : undefined,
@@ -230,6 +275,8 @@ function AddMonitor({ defaultInterval, onAdd }: { defaultInterval: number; onAdd
         initialDisplayCount: Number(initialDisplayCount),
         monitorUpdates
       })
+      if (!added) return
+      setMode('normal'); setCategory('')
       setKeyword(''); setExcludeKeyword(''); setMinPrice(''); setMaxPrice(''); setMonitorUpdates(true); setExpanded(false)
     } finally { setBusy(false) }
   }
@@ -238,9 +285,10 @@ function AddMonitor({ defaultInterval, onAdd }: { defaultInterval: number; onAdd
     <form className={`add-monitor ${expanded ? 'expanded' : ''}`} onSubmit={(event) => void submit(event)}>
       <div className="search-row">
         <span className="search-icon">⌕</span>
-        <input value={keyword} onChange={(event) => setKeyword(event.target.value)} onFocus={() => setExpanded(true)} placeholder="输入想监控的商品关键词…" autoFocus />
-        <button className="primary" disabled={!keyword.trim() || busy}>{busy ? '添加中…' : '开始监控'}</button>
+        <input value={keyword} onChange={(event) => setKeyword(event.target.value)} onFocus={() => setExpanded(true)} placeholder={mode === 'category' ? '输入标题关键词，留空监控整个分类' : '输入想监控的商品关键词…'} autoFocus />
+        <button className="primary" disabled={!valid || busy}>{busy ? '添加中…' : '开始监控'}</button>
       </div>
+      <SearchFields mode={mode} category={category} setMode={value => { setMode(value); setExpanded(true) }} setCategory={setCategory} />
       {expanded && <div className="advanced-row">
         <label className="exclude-field"><span className="exclude-field-title">排除词<button className="exclude-help-button" type="button" aria-label="查看屏蔽词使用方法" title="查看屏蔽词使用方法" onClick={() => setShowExcludeHelp(true)}>?</button></span><input value={excludeKeyword} onChange={(event) => setExcludeKeyword(event.target.value)} placeholder="例：故障、仅盒" /></label>
         <label>首次展示<select value={initialDisplayCount} onChange={(event) => setInitialDisplayCount(event.target.value)}>{[1, 2, 3, 4, 5].map((count) => <option key={count} value={count}>{count} 条</option>)}</select></label>
@@ -572,7 +620,7 @@ export function App(): JSX.Element {
       <main className="content">
         {page === 'dashboard' ? <>
           <header><div><p className="eyebrow">LOW-LATENCY WATCHER</p><h1>不错过每一次上新</h1><p>以约 1 秒间隔追踪 Mercari JP 最新商品</p></div><div className="live-chip"><i /> LIVE</div></header>
-          <AddMonitor defaultInterval={snapshot.settings.defaultIntervalMs} onAdd={async (input) => { await action(window.mercariPulse.addSubscription(input)) }} />
+          <AddMonitor defaultInterval={snapshot.settings.defaultIntervalMs} onAdd={input => action(window.mercariPulse.addSubscription(input))} />
           <section className="section-block">
             <div className="section-heading"><div><h2>监控任务</h2><span>{snapshot.subscriptions.length} 个关键词</span></div><label className="task-height-control">可见任务 <input type="range" min="1" max="10" value={snapshot.settings.subscriptionVisibleCount} onChange={(event) => void action(window.mercariPulse.updateSettings({ subscriptionVisibleCount: Number(event.target.value) }))} /><input type="number" min="1" max="10" value={snapshot.settings.subscriptionVisibleCount} onChange={(event) => void action(window.mercariPulse.updateSettings({ subscriptionVisibleCount: Math.max(1, Math.min(10, Number(event.target.value) || 1)) }))} /> 条</label></div>
             <BulkSubscriptionManager count={snapshot.subscriptions.length} onApply={async (patch) => {

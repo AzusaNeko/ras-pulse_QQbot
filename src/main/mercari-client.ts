@@ -1,3 +1,4 @@
+import { validateMode } from '../shared/search-mode'
 import { generateKeyPairSync, randomUUID, sign } from 'node:crypto'
 import type { MercariItem, Subscription } from '../shared/types'
 import { toMercariExcludeKeyword } from './exclude-keywords'
@@ -145,15 +146,17 @@ export class MercariClient implements ItemSource {
   }
 
   private async searchByStatus(subscription: Subscription, statuses: string[]): Promise<MercariItem[]> {
+    const { searchMode, categoryId } = validateMode(subscription)
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), this.timeoutMs)
     const searchCondition: Record<string, unknown> = {
-      keyword: subscription.keyword,
+      keyword: categoryId ? '' : subscription.keyword,
       sort: 'SORT_CREATED_TIME',
       order: 'ORDER_DESC',
       status: statuses,
       sizeId: [],
-      categoryId: [],
+      categoryId: categoryId ? [categoryId] : [],
+      ...(searchMode === 'web' ? { shopIds: [], excludeShippingMethodIds: [] } : {}),
       brandId: [],
       sellerId: [],
       priceMin: subscription.minPrice ?? 0,
@@ -170,7 +173,16 @@ export class MercariClient implements ItemSource {
       excludeKeyword: toMercariExcludeKeyword(subscription.excludeKeyword)
     }
 
+    const web = searchMode === 'web'
     const body = {
+      ...(web ? {
+        source: 'BaseSerp',
+        config: { responseToggles: ['WITH_B2C_AUCTION', 'QUERY_SUGGESTION_WEB_1', 'DEAD_END_QUERY_SUGGESTION'] },
+        withItemBrand: true, withItemSize: false, withItemPromotions: true, withItemSizes: true,
+        withShopname: false, useDynamicAttribute: true, withSuggestedItems: true,
+        withOfferPricePromotion: true, withProductSuggest: true, withParentProducts: false,
+        withProductArticles: true, withAuction: true
+      } : { defaultDatasets: [] }),
       userId: '',
       pageSize: 120,
       pageToken: '',
@@ -178,11 +190,11 @@ export class MercariClient implements ItemSource {
       indexRouting: 'INDEX_ROUTING_UNSPECIFIED',
       thumbnailTypes: [],
       searchCondition,
-      defaultDatasets: [],
       serviceFrom: 'suruga'
     }
 
     try {
+      const requestAt = Date.now()
       const response = await this.fetcher(SEARCH_URL, {
         method: 'POST',
         signal: controller.signal,
@@ -195,6 +207,7 @@ export class MercariClient implements ItemSource {
         },
         body: JSON.stringify(body)
       })
+      const responseAt = Date.now()
       if (!response.ok) {
         const detail = (await response.text()).slice(0, 160)
         throw new Error(`Mercari API ${response.status}${detail ? `: ${detail}` : ''}`)
@@ -203,7 +216,10 @@ export class MercariClient implements ItemSource {
       if (process.env.MERCARI_PULSE_DEBUG_RESPONSE === '1') {
         console.error(JSON.stringify(payload).slice(0, 2_000))
       }
-      return parseSearchResponse(payload, subscription)
+      const parsedAt = Date.now()
+      return parseSearchResponse(payload, subscription, parsedAt).map(item => ({
+        ...item, timing: { requestAt, responseAt, parsedAt }
+      }))
     } catch (error) {
       if (controller.signal.aborted) {
         throw new Error('Mercari 请求超时，请检查网络或系统代理')

@@ -816,3 +816,75 @@ it('keeps the normal delay after a network error and resumes after cooldown expi
     engine.stop()
   } finally { vi.useRealTimers() }
 })
+
+describe('search mode lifecycle', () => {
+  it('uses title matching, retains activity on mode switch and never replays the initial page', async () => {
+    const { engine, source, store, events, id } = await watching()
+    await engine.update(id, { searchMode: 'category', categoryId: 1289 })
+    source.items = [{ ...item('initial'), name: '相机 本体' }, item('unrelated')]
+    await engine.checkNow(id)
+    expect(events).toEqual([])
+    expect(engine.snapshot().recentItems.map(x => x.id)).toEqual(['initial', 'original'])
+    source.items = [{ ...item('new'), name: '相机' }, item('unrelated')]
+    await engine.checkNow(id)
+    await engine.checkNow(id)
+    expect(events.map(x => x.id)).toEqual(['new'])
+    await engine.update(id, { searchMode: 'web' })
+    await engine.checkNow(id)
+    expect(events).toHaveLength(1)
+    expect(store.state.subscriptions[0].categoryId).toBeUndefined()
+    engine.stop()
+    const resumed = new MonitorEngine(source, store)
+    await resumed.start()
+    expect(resumed.snapshot().subscriptions[0].searchMode).toBe('web')
+    resumed.stop()
+  })
+
+  it('rejects invalid categories and unknown modes without changing the active task', async () => {
+    const { engine, id } = await watching()
+    await expect(engine.update(id, { searchMode: 'category', categoryId: 0 })).rejects.toThrow()
+    await expect(engine.add({ keyword: 'x', searchMode: 'hybrid' as never })).rejects.toThrow()
+    expect(engine.snapshot().subscriptions[0].searchMode).toBe('normal')
+    engine.stop()
+  })
+
+  it('does not swallow a first new matching title after an empty category baseline', async () => {
+    const source = new FakeSource()
+    const engine = new MonitorEngine(source, new MemoryStore())
+    await engine.start()
+    const id = (await engine.add({ keyword: 'ＡＢＣ　卡', searchMode: 'category', categoryId: 1289 })).subscriptions[0].id
+    source.items = [item('other')]
+    await engine.checkNow(id)
+    const notify = vi.fn()
+    engine.on('newItem', notify)
+    source.items = [{ ...item('match'), name: '卡片 abc' }, { ...item('skip'), name: 'abc' }]
+    await engine.checkNow(id)
+    expect(notify).toHaveBeenCalledOnce()
+    engine.stop()
+  })
+
+  it('allows whole category monitoring with exclusions, prices and a silent baseline', async () => {
+    const source = new FakeSource()
+    const engine = new MonitorEngine(source, new MemoryStore())
+    await engine.start()
+    const id = (await engine.add({ keyword: '', searchMode: 'category', categoryId: 1289, excludeKeyword: 'skip', maxPrice: 1500 })).subscriptions[0].id
+    source.items = [item('a')]
+    await engine.checkNow(id)
+    source.items = [item('skip'), item('b'), { ...item('c'), price: 1600 }]
+    await engine.checkNow(id)
+    expect(engine.snapshot().recentItems.map(x => x.id)).toEqual(['b', 'a'])
+    await expect(engine.update(id, { searchMode: 'normal' })).rejects.toThrow()
+    engine.stop()
+  })
+})
+
+it('retains deduplication when an earlier item temporarily drops out of a switched mode', async () => {
+  const { engine, source, events, id } = await watching()
+  await engine.update(id, { searchMode: 'web' })
+  source.items = [item('temporary')]
+  await engine.checkNow(id)
+  source.items = [item('original'), item('fresh')]
+  await engine.checkNow(id)
+  expect(events.map(entry => entry.id)).toEqual(['fresh'])
+  engine.stop()
+})

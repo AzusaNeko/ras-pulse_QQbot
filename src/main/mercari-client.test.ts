@@ -179,3 +179,18 @@ describe('Mercari client', () => {
     expect(result).toMatchObject({ name: '店铺商品', price: 2800, thumbnail: 'https://assets.mercari-shops-static.com/product.webp', status: 'ITEM_STATUS_ON_SALE' })
   })
 })
+
+it.each(['normal','web','category'] as const)('uses one on-sale request in %s mode', async searchMode => {
+  const fetcher = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({items:[{id:'m1',name:'card',price:123}]}))
+  const client = new MercariClient(fetcher)
+  const result = await client.search({ keyword: 'card', categoryId: 1289, searchMode, minPrice: 100 } as Subscription)
+  expect(fetcher).toHaveBeenCalledOnce()
+  const body = JSON.parse(String(fetcher.mock.calls[0][1]?.body))
+  expect(body.searchCondition).toMatchObject({ keyword: searchMode === 'category' ? '' : 'card', categoryId: searchMode === 'category' ? [1289] : [], status:['STATUS_ON_SALE'], priceMin:100 })
+  if (searchMode === 'web') {
+    expect(body.config.responseToggles).toContain('WITH_B2C_AUCTION')
+    expect(body.source).toBe('BaseSerp')
+    expect(body).not.toHaveProperty('defaultDatasets')
+  } else expect(body.config).toBeUndefined()
+  expect(result[0].timing?.responseAt).toBeGreaterThanOrEqual(result[0].timing!.requestAt)
+})

@@ -1,3 +1,4 @@
+import { validateMode, titleMatches, modeNames } from '../shared/search-mode'
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { preferenceKeys, type PreferencePatch, type QQBotAccount } from '../shared/types'
@@ -128,7 +129,9 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   }
 
   async add(input: NewSubscription): Promise<AppSnapshot> {
-    const keyword = input.keyword.trim()
+    const mode = validateMode(input)
+    const wholeCategory = !!mode.categoryId && !input.keyword.trim()
+    const keyword = wholeCategory ? '分类 #' + mode.categoryId : input.keyword.trim()
     if (!keyword) throw new Error('关键词不能为空')
     if (this.state.subscriptions.some((item) => item.keyword.toLowerCase() === keyword.toLowerCase())) {
       throw new Error('该关键词已在监控中')
@@ -137,6 +140,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     this.ensureSpeedSlot(intervalMs, undefined, true)
     const subscription: Subscription = {
       id: randomUUID(),
+      ...mode, wholeCategory,
       keyword,
       excludeKeyword: input.excludeKeyword?.trim() ?? '',
       minPrice: input.minPrice,
@@ -161,8 +165,23 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     const subscription = this.requireSubscription(id)
     const intervalMs = Math.max(MIN_INTERVAL_MS, patch.intervalMs ?? subscription.intervalMs)
     this.ensureSpeedSlot(intervalMs, id, patch.enabled ?? subscription.enabled)
+    const mode = validateMode({ ...subscription, ...patch })
+    const changed = (subscription.searchMode ?? 'normal') !== mode.searchMode || subscription.categoryId !== mode.categoryId
+    if (subscription.wholeCategory && changed) throw new Error('整类任务请通过新增监控选择其他分类或关键词')
+    if (patch.keyword !== undefined && patch.keyword !== subscription.keyword) throw new Error('修改关键词请新建监控')
     this.running.get(id)?.abort()
+    if (changed) {
+      this.pendingOffline.delete(id)
+      this.startupResyncPending.delete(id)
+      this.baselineEmptyAttempts.delete(id)
+      this.baselineRetryAt.delete(id)
+      this.state.baselineReadyBySubscription[id] = false
+      // Keep seen IDs across modes even when the first page temporarily omits them.
+      this.recordLog('info', subscription.keyword + ' 切换至' + modeNames[mode.searchMode] + '，重新同步初始结果')
+    }
     Object.assign(subscription, patch, {
+      ...mode,
+      wholeCategory: subscription.wholeCategory,
       cooldownUntil: subscription.cooldownUntil,
       status: (patch.enabled ?? subscription.enabled) ? ((subscription.cooldownUntil ?? 0) > Date.now() ? 'backoff' : 'watching') : 'paused',
       id,
@@ -380,8 +399,8 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
       const prior = this.state.seenBySubscription[id]
       // Preserve Mercari's returned “newest” ranking. Its `created` field can
       // reflect the original listing time rather than the web-search position.
-      const results = (await this.source.search(subscription, { includeSold: !prior }))
-        .filter(item => matchesSubscription(item, subscription))
+      const page = await this.source.search(subscription, { includeSold: !prior })
+      const results = page.filter(item => matchesSubscription(item, subscription))
       if (signal.aborted) return
       const items = [...new Map(results.map(item => [item.id, item])).values()]
       const seen = new Set(prior ?? [])
@@ -393,7 +412,16 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
 
       if (!prior || !this.state.baselineReadyBySubscription[id]) {
         // Baseline entries never generate live alerts, even when images retry.
-        await this.retryMissingBaseline(id, subscription, items, !prior || manual, signal)
+        // A populated category page can legitimately have no local title matches.
+        // Do not absorb the first future match into a delayed baseline.
+        if (subscription.searchMode === 'category' && page.length && !items.length) {
+          this.state.baselineReadyBySubscription[id] = true
+          this.baselineEmptyAttempts.delete(id)
+          this.baselineRetryAt.delete(id)
+          this.recordLog('info', subscription.keyword + ' 分类已同步，暂无符合条件的商品。')
+        } else {
+          await this.retryMissingBaseline(id, subscription, items, !prior || manual, signal)
+        }
         if (signal.aborted) return
         const nextSeen = [...new Set([...items.map(item => item.id), ...seen])].slice(0, MAX_SEEN_IDS)
         this.state.seenBySubscription[id] = nextSeen
@@ -460,6 +488,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
         accepted.add(item)
         if (item.discoveryType === 'offline') return
         this.recordLog('info', `${item.discoveryType === 'new' ? '发现上新' : '旧商品更新'}：${subscription.keyword} · ${item.name}${item.updateSummary ? '（' + item.updateSummary + '）' : ''}`)
+        if (item.timing) item.timing.alertAt = Date.now()
         this.emit('newItem', item)
         // Surface the card during long batches without cloning the whole feed per listing.
         if (!this.stopped) this.feedTimer ??= setTimeout(() => this.emitSnapshot(), 40)
@@ -730,7 +759,8 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
 }
 
 function matchesSubscription(item: MercariItem, subscription: Subscription): boolean {
-  return !matchesExcludeKeyword(item.name, subscription.excludeKeyword)
+  return (subscription.searchMode !== 'category' || subscription.wholeCategory === true || titleMatches(item.name, subscription.keyword))
+    && !matchesExcludeKeyword(item.name, subscription.excludeKeyword)
     && (subscription.minPrice == null || item.price >= subscription.minPrice)
     && (!subscription.maxPrice || item.price <= subscription.maxPrice)
 }

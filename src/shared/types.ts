@@ -1,3 +1,4 @@
+import type { SearchOptions } from './search-mode'
 export type MonitorStatus = 'watching' | 'paused' | 'checking' | 'backoff' | 'error'
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
@@ -9,7 +10,8 @@ export interface LogEntry {
   message: string
 }
 
-export interface Subscription {
+export interface Subscription extends SearchOptions {
+  wholeCategory?: boolean
   id: string
   keyword: string
   excludeKeyword: string
@@ -47,6 +49,7 @@ export interface MercariItem {
   /** Human-readable summary when this is an edit to a previously seen listing. */
   updateSummary?: string
   detectedAt: number
+  timing?: { requestAt: number; responseAt: number; parsedAt: number; alertAt?: number }
   subscriptionId: string
   keyword: string
   /** How this item entered the activity feed. Offline items never trigger notifications. */
@@ -215,7 +218,7 @@ export interface AppSnapshot {
   startedAt: number
 }
 
-export interface NewSubscription {
+export interface NewSubscription extends SearchOptions {
   keyword: string
   excludeKeyword?: string
   minPrice?: number
