@@ -557,3 +557,262 @@ describe('MonitorEngine baseline', () => {
     engine.stop()
   })
 })
+
+async function watching(intervalMs = 10_000) {
+  const source = new FakeSource()
+  const store = new MemoryStore()
+  const engine = new MonitorEngine(source, store)
+  source.items = [{ ...item('original'), updatedAt: 10 }]
+  await engine.start()
+  const id = (await engine.add({ keyword: '相机', intervalMs })).subscriptions[0].id
+  await engine.checkNow(id)
+  const events: MercariItem[] = []
+  engine.on('newItem', value => events.push(value))
+  return { source, store, engine, id, events }
+}
+
+it('delivers a validated listing before a slower sibling and preserves search order in activity', async () => {
+  const { engine, source, id, events } = await watching()
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  source.items = [item('slow'), item('fast'), item('fast')]
+  source.getItem = async value => {
+    if (value.id === 'slow') await pending
+    return value
+  }
+  const check = engine.checkNow(id)
+  try {
+    await new Promise(resolve => setImmediate(resolve))
+    expect(events.map(value => value.id)).toEqual(['fast'])
+  } finally {
+    release()
+    await check
+    engine.stop()
+  }
+  expect(events.map(value => value.id)).toEqual(['fast', 'slow'])
+  expect(engine.snapshot().recentItems.map(value => value.id)).toEqual(['slow', 'fast', 'original'])
+})
+
+it('retries an edit whose image timed out without consuming its price change', async () => {
+  const { engine, source, id, events } = await watching()
+  source.items = [{ ...item('original'), updatedAt: 11, price: 900 }]
+  source.inaccessible.add('original')
+  await engine.checkNow(id)
+  source.inaccessible.clear()
+  await engine.checkNow(id)
+  await engine.checkNow(id)
+  expect(events.map(entry => entry.updateSummary)).toEqual(['价格 ¥1,000 → ¥900'])
+  engine.stop()
+})
+
+it('retries offline images silently while still alerting on newer arrivals', async () => {
+  const { engine, source, id, store } = await watching()
+  engine.stop()
+  const resumed = new MonitorEngine(source, store)
+  const events: string[] = []
+  resumed.on('newItem', value => events.push(value.id))
+  await resumed.start()
+  source.items = [item('offline')]
+  source.inaccessible.add('offline')
+  await resumed.checkNow(id)
+  source.items.unshift(item('live'))
+  source.inaccessible.clear()
+  await resumed.checkNow(id)
+  expect(events).toEqual(['live'])
+  expect(resumed.snapshot().recentItems.find(value => value.id === 'offline')?.discoveryType).toBe('offline')
+  resumed.stop()
+})
+
+it.each(['remove', 'exclude', 'pause'])('discards stale detail after %s', async action => {
+  const { engine, source, id, events } = await watching()
+  source.items = [item('incoming')]
+  source.getItem = async value => {
+    if (action === 'remove') await engine.remove(id, true)
+    if (action === 'exclude') await engine.update(id, { excludeKeyword: 'incoming' })
+    if (action === 'pause') await engine.update(id, { enabled: false })
+    return value
+  }
+  await engine.checkNow(id)
+  expect(events).toHaveLength(0)
+  expect(engine.snapshot().recentItems.some(entry => entry.id === 'incoming')).toBe(false)
+  if (action === 'remove') expect(engine.snapshot().subscriptions).toHaveLength(0)
+  engine.stop()
+})
+
+it('checks exclusions and prices after enrichment', async () => {
+  const { engine, source, id, events } = await watching()
+  await engine.update(id, { excludeKeyword: 'broken', maxPrice: 1500 })
+  source.items = [item('a'), item('b')]
+  source.getItem = async value => value.id === 'a' ? { ...value, name: 'broken' } : { ...value, price: 1600 }
+  await engine.checkNow(id)
+  expect(events).toHaveLength(0)
+  engine.stop()
+})
+
+it.each([401, 403, 429])('keeps all refresh paths in cooldown after HTTP %i', async status => {
+  const { source, engine, id } = await watching()
+  source.searchError = new Error('Mercari API ' + status)
+  await engine.checkNow(id)
+  const calls = source.includeSoldRequests.length
+  source.searchError = undefined
+  await engine.checkNow(id)
+  await engine.resyncInitialResults(id)
+  expect(await engine.checkAllNow()).toEqual({ requested: 0, skipped: 1 })
+  expect(source.includeSoldRequests).toHaveLength(calls)
+  expect(engine.snapshot().initialSyncingSubscriptionIds).toEqual([])
+  expect(engine.snapshot().subscriptions[0].cooldownUntil).toBeGreaterThan(Date.now())
+  engine.stop()
+})
+
+it('skips full saves and snapshots for a quiet check but persists an actual change', async () => {
+  const { engine, source, store, id } = await watching()
+  const save = vi.spyOn(store, 'save')
+  const snapshot = vi.fn()
+  engine.on('snapshot', snapshot)
+  await engine.checkNow(id)
+  expect(save).not.toHaveBeenCalled()
+  expect(snapshot).not.toHaveBeenCalled()
+  source.items.push(item('fresh'))
+  await engine.checkNow(id)
+  expect(store.state.recentItems[0].id).toBe('fresh')
+  expect(snapshot).toHaveBeenCalled()
+  engine.stop()
+})
+
+it('schedules from the last start, skips missed slots and never overlaps', async () => {
+  vi.useFakeTimers()
+  try {
+    const { engine, source } = await watching(100)
+    const starts: number[] = []
+    const start = Date.now()
+    source.search = async () => {
+      starts.push(Date.now() - start)
+      await new Promise(resolve => setTimeout(resolve, starts.length === 1 ? 40 : 150))
+      return []
+    }
+    await vi.advanceTimersByTimeAsync(405)
+    expect(starts).toEqual([100, 200, 400])
+    engine.stop()
+  } finally { vi.useRealTimers() }
+})
+
+it('adds and updates a QQ account without losing another account on restart', async () => {
+  const { engine, source, store } = await watching()
+  const account = { id: 'new', appId: '100', enabled: false, targets: [], commandPanelIds: {} }
+  await engine.saveQQBot(account)
+  await engine.saveQQBot({ ...account, id: 'second', appId: '200' })
+  await engine.saveQQBot({ ...account, appId: '123' })
+  engine.stop()
+  const resumed = new MonitorEngine(source, store)
+  await resumed.start()
+  expect(resumed.settings().qqBots.map(bot => bot.appId)).toEqual(['123', '200'])
+  resumed.stop()
+})
+
+it('rejects channel changes from the general preferences IPC path', async () => {
+  const { engine } = await watching()
+  const patch = { soundEnabled: false, bark: { ...engine.settings().bark, enabled: true } }
+  await expect(engine.updatePreferences(patch)).rejects.toThrow()
+  expect(engine.settings().bark.enabled).toBe(false)
+  await engine.updatePreferences({ soundEnabled: false })
+  expect(engine.settings().soundEnabled).toBe(false)
+  engine.stop()
+})
+
+it('overlaps image and detail requests, sharing only in-flight work between subscriptions', async () => {
+  const { engine, source, id, events } = await watching()
+  const second = (await engine.add({ keyword: 'camera', intervalMs: 10_000 })).subscriptions[0].id
+  await engine.checkNow(second)
+  source.items = [{ ...item('same'), thumbnail: 'https://static.mercdn.net/example.jpg' }]
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const details = vi.fn(async (value: MercariItem) => { await gate; return value })
+  const images = vi.fn(async () => { await gate; return true })
+  source.getItem = details
+  source.isImageAccessible = images
+  const checks = Promise.all([engine.checkNow(id), engine.checkNow(second)])
+  try {
+    await new Promise(resolve => setImmediate(resolve))
+    expect(images).toHaveBeenCalledTimes(1)
+    expect(details).toHaveBeenCalledTimes(1)
+    expect(events).toHaveLength(0)
+  } finally {
+    release()
+    await checks
+    engine.stop()
+  }
+  expect(events.map(entry => entry.keyword).sort()).toEqual(['camera', '相机'])
+  expect(new Set(events.map(entry => entry.subscriptionId))).toEqual(new Set([id, second]))
+})
+
+it('validates the final thumbnail when the detail has a different image', async () => {
+  const { engine, source, id, events } = await watching()
+  source.items = [{ ...item('changed'), thumbnail: 'https://static.mercdn.net/first.jpg' }]
+  source.getItem = async value => ({ ...value, thumbnail: 'https://static.mercdn.net/last.jpg' })
+  source.isImageAccessible = async value => !value.thumbnail.endsWith('last.jpg')
+  await engine.checkNow(id)
+  expect(events).toHaveLength(0)
+  engine.stop()
+})
+
+it('stops a blocked detail lookup and keeps it in cooldown', async () => {
+  const { engine, source, id, events } = await watching()
+  source.items = [item('blocked')]
+  source.getItem = async () => { throw new Error('Mercari item API 429') }
+  await engine.checkNow(id)
+  expect(events).toHaveLength(0)
+  expect(engine.snapshot().subscriptions[0].cooldownUntil).toBeGreaterThan(Date.now())
+  engine.stop()
+})
+
+it('restores the account list if saving a QQ account fails', async () => {
+  const { engine, store } = await watching()
+  vi.spyOn(store, 'save').mockRejectedValueOnce(new Error('disk full'))
+  await expect(engine.saveQQBot({ id: 'new', appId: '100', enabled: false, targets: [], commandPanelIds: {} })).rejects.toThrow('disk full')
+  expect(engine.settings().qqBots).toEqual([])
+  engine.stop()
+})
+
+it('retries a failed state save on the next quiet poll without repeating the alert', async () => {
+  const { engine, source, store, id, events } = await watching()
+  source.items = [{ ...item('write-failed'), updatedAt: 20 }]
+  vi.spyOn(store, 'save').mockRejectedValueOnce(new Error('disk unavailable'))
+  await expect(engine.checkNow(id)).rejects.toThrow('disk unavailable')
+  await engine.checkNow(id)
+  expect(store.state.seenBySubscription[id]).toContain('write-failed')
+  expect(events).toHaveLength(1)
+  engine.stop()
+})
+
+it('keeps a slow result off the feed after deleting a task during image validation', async () => {
+  const { engine, source, id, events, store } = await watching()
+  source.items = [item('late')]
+  source.isImageAccessible = async () => {
+    await engine.remove(id, true)
+    return true
+  }
+  await engine.checkNow(id)
+  expect(events).toHaveLength(0)
+  expect(store.state.seenBySubscription[id]).toBeUndefined()
+  expect(engine.snapshot().recentItems).toHaveLength(0)
+  engine.stop()
+})
+
+it('keeps the normal delay after a network error and resumes after cooldown expires', async () => {
+  vi.useFakeTimers()
+  try {
+    const { engine, source } = await watching(100)
+    source.searchError = new Error('network timeout')
+    await vi.advanceTimersByTimeAsync(299)
+    expect(source.includeSoldRequests).toHaveLength(2)
+    source.searchError = new Error('Mercari API 429')
+    await vi.advanceTimersByTimeAsync(1)
+    source.searchError = undefined
+    await vi.advanceTimersByTimeAsync(15 * 60_000 - 1)
+    expect(source.includeSoldRequests).toHaveLength(3)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(source.includeSoldRequests).toHaveLength(4)
+    expect(engine.snapshot().subscriptions[0].status).toBe('watching')
+    engine.stop()
+  } finally { vi.useRealTimers() }
+})

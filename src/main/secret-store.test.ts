@@ -49,3 +49,15 @@ describe('SecretStore', () => {
     await expect(store.set('phone-1', 'should-not-leak')).rejects.not.toThrow('should-not-leak')
   })
 })
+
+it('rolls back replaced and newly added QQ secrets on account write failure', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'mercari-pulse-secret-'))
+  temporaryDirectories.push(directory)
+  const store = new SecretStore(join(directory, 'bot.dat'))
+  await store.set('existing', 'original')
+  for (const id of ['existing', 'new']) {
+    await expect(store.replaceWithRollback(id, 'changed', async () => { throw new Error('disk full') })).rejects.toThrow('disk full')
+  }
+  expect(await store.get('existing')).toBe('original')
+  expect(await store.has('new')).toBe(false)
+})

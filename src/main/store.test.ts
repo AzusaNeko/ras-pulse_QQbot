@@ -47,3 +47,17 @@ describe('JsonStore', () => {
     expect(persisted.logs[0]?.message).toBe('save-19')
   })
 })
+
+it('retains single-account QQ groups and subscriptions through migration and save', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'mercari-pulse-store-'))
+  temporaryDirectories.push(directory)
+  const path = join(directory, 'state.json')
+  const store = new JsonStore(path)
+  const settings = { qqBotAppId: '100', qqBotEnabled: true, qqBotTargets: [{ id: 'group', keywords: ['相机'] }] }
+  await import('node:fs/promises').then(({ writeFile }) => writeFile(path, JSON.stringify({ settings })))
+  await store.save(await store.load())
+  expect((await store.load()).settings.qqBots).toMatchObject([{
+    id: 'legacy-default', enabled: true, appId: '100',
+    targets: [{ botId: 'legacy-default', keywords: [{ keyword: '相机', excludeKeywords: [] }] }]
+  }])
+})

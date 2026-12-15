@@ -161,3 +161,19 @@ describe('BarkNotifier', () => {
     expect(payload).not.toHaveProperty('image')
   })
 })
+
+it('收到 HTTP 200 后正文超时仍按失败重试，不能记为送达', async () => {
+  vi.useFakeTimers()
+  const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+    const response = success()
+    response.json = () => new Promise((_, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+    })
+    return response
+  })
+  const notifier = new BarkNotifier({ get: async () => 'secret' }, fetchMock, undefined, async () => undefined, 10)
+  const result = notifier.sendItem(item, { ...settings, devices: [settings.devices[0]] })
+  await vi.advanceTimersByTimeAsync(30)
+  expect(await result).toMatchObject({ delivered: 0, failed: 1 })
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+})

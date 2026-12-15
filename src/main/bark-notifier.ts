@@ -1,3 +1,4 @@
+import { buildBarkPushUrl } from './bark-config'
 import type { BarkDevice, BarkSettings, FavoriteUpdate, LogLevel, MercariItem } from '../shared/types'
 import { isSupportedMercariImageUrl } from './mercari-item-url'
 import type { FetchLike } from './mercari-client'
@@ -135,7 +136,7 @@ export class BarkNotifier {
     const timer = setTimeout(() => controller.abort(), this.timeoutMs)
     timer.unref?.()
     try {
-      const response = await this.fetchImpl(this.pushUrl(serverUrl), {
+      const response = await this.fetchImpl(buildBarkPushUrl(serverUrl), {
         method: 'POST',
         headers: { 'content-type': 'application/json; charset=utf-8' },
         body: JSON.stringify({ device_key: deviceKey, ...payload }),
@@ -143,7 +144,7 @@ export class BarkNotifier {
       })
       if (!response.ok) throw new BarkHttpError(response.status)
       if (response.headers.get('content-type')?.includes('application/json')) {
-        const result = await response.json().catch(() => undefined) as { code?: unknown } | undefined
+        const result = await response.json() as { code?: unknown } | undefined
         if (typeof result?.code === 'number' && result.code !== 200) {
           throw new BarkHttpError(result.code >= 400 && result.code <= 599 ? result.code : 500)
         }
@@ -155,13 +156,6 @@ export class BarkNotifier {
     } finally {
       clearTimeout(timer)
     }
-  }
-
-  private pushUrl(serverUrl: string): string {
-    const parsed = new URL(serverUrl)
-    parsed.hash = ''
-    parsed.pathname = `${parsed.pathname.replace(/\/+$/, '')}/push`
-    return parsed.toString()
   }
 
   private shouldRetry(error: unknown): boolean {

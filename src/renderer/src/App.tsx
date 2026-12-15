@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent, type JSX, type ReactNode } from 'react'
 import type { AppSnapshot, BarkConfig, BarkDeviceConfig, BulkSubscriptionPatch, FavoriteItem, LogEntry, MercariItem, MonitorStatus, NewSubscription, QQBotAccount, QQBotConfig, QQBotTarget, SaveBarkConfigInput, Subscription } from '../../shared/types'
+import { countSpeedSlots, speedTier, NORMAL_INTERVALS, FAST_INTERVAL_MS, ULTRA_FAST_INTERVAL_MS } from '../../shared/intervals'
 import { isSoldMercariStatus } from '../../shared/mercari-status'
 
 const statusLabels: Record<MonitorStatus, string> = {
@@ -89,13 +90,23 @@ function BulkSubscriptionManager({ count, onApply, onRefresh }: { count: number;
   }
   return <div className="bulk-task-manager">
     <b>统一管理</b>
-    <label>查询时间<select value={interval} onChange={(event) => setIntervalValue(event.target.value)}><option value="">保持不变</option><option value="1000">1 秒</option><option value="2000">2 秒</option><option value="5000">5 秒</option><option value="10000">10 秒</option></select></label>
+    <label>查询时间<select value={interval} onChange={(event) => setIntervalValue(event.target.value)}><option value="">保持不变</option><IntervalOptions ordinaryOnly /></select></label>
     <label>旧商品更新<select value={updates} onChange={(event) => setUpdates(event.target.value)}><option value="">保持不变</option><option value="on">全部开启</option><option value="off">全部关闭</option></select></label>
     <label>Windows 弹窗<select value={notifications} onChange={(event) => setNotifications(event.target.value)}><option value="">保持不变</option><option value="on">全部开启</option><option value="off">全部关闭</option></select></label>
     <button className="secondary-button" disabled={!count || refreshing} onClick={() => void refresh()}>{refreshing ? '刷新中…' : '统一刷新'}</button>
     <button className="secondary-button" disabled={!count || !hasChanges || busy || refreshing} onClick={() => void apply()}>{busy ? '应用中…' : `应用到 ${count} 个任务`}</button>
     <small>0.1/0.5 秒模式需在单个关键词中设置</small>
   </div>
+}
+
+function IntervalOptions({ ultraDisabled, fastDisabled, ordinaryOnly }: {
+  ultraDisabled?: boolean; fastDisabled?: boolean; ordinaryOnly?: boolean
+}): JSX.Element {
+  return <>
+    {!ordinaryOnly && <option value={ULTRA_FAST_INTERVAL_MS} disabled={ultraDisabled}>0.1 秒（极速）</option>}
+    {!ordinaryOnly && <option value={FAST_INTERVAL_MS} disabled={fastDisabled}>0.5 秒（快速）</option>}
+    {NORMAL_INTERVALS.map(ms => <option key={ms} value={ms}>{ms / 1000} 秒</option>)}
+  </>
 }
 
 function SubscriptionCard({ item, qqTargets, ultraFastAtCapacity, fastAtCapacity, initialSyncing, dragging, dropTarget, onDragStart, onDragEnter, onDragEnd, onDrop, onChange, onResync, onDelete, onCheck }: {
@@ -141,7 +152,7 @@ function SubscriptionCard({ item, qqTargets, ultraFastAtCapacity, fastAtCapacity
               {item.excludeKeyword && `排除：${item.excludeKeyword} · `}
               {item.minPrice != null || item.maxPrice != null
                 ? `${item.minPrice ? price(item.minPrice) : '不限'} — ${item.maxPrice ? price(item.maxPrice) : '不限'} · ` : ''}
-              首次 {item.initialDisplayCount ?? 2} 条 · 每 <select className="inline-interval" value={item.intervalMs} onChange={(event) => onChange(item.id, { intervalMs: Number(event.target.value) })}><option value="100" disabled={item.intervalMs !== 100 && ultraFastAtCapacity}>0.1 秒（极速）</option><option value="500" disabled={item.intervalMs !== 500 && fastAtCapacity}>0.5 秒（快速）</option><option value="1000">1 秒</option><option value="2000">2 秒</option><option value="5000">5 秒</option><option value="10000">10 秒</option></select> · <label className="inline-check"><input type="checkbox" checked={item.monitorUpdates} onChange={(event) => onChange(item.id, { monitorUpdates: event.target.checked })} />旧商品更新</label> · <label className="inline-check" title="关闭后仍会监控、显示商品动态和 QQ 推送，但不会显示 Windows 右下角通知"><input type="checkbox" checked={item.windowsNotificationsEnabled !== false} onChange={(event) => onChange(item.id, { windowsNotificationsEnabled: event.target.checked })} />Windows 弹窗</label>
+              首次 {item.initialDisplayCount ?? 2} 条 · 每 <select className="inline-interval" value={item.intervalMs} onChange={(event) => onChange(item.id, { intervalMs: Number(event.target.value) })}><IntervalOptions ultraDisabled={ultraFastAtCapacity} fastDisabled={fastAtCapacity} /></select> · <label className="inline-check"><input type="checkbox" checked={item.monitorUpdates} onChange={(event) => onChange(item.id, { monitorUpdates: event.target.checked })} />旧商品更新</label> · <label className="inline-check" title="关闭后仍会监控、显示商品动态和 QQ 推送，但不会显示 Windows 右下角通知"><input type="checkbox" checked={item.windowsNotificationsEnabled !== false} onChange={(event) => onChange(item.id, { windowsNotificationsEnabled: event.target.checked })} />Windows 弹窗</label>
             </p>
             {qqSubscribers.length > 0 && <div className="subscription-qq-targets"><b>QQ 推送：</b>{qqSubscribers.map((target) => <span key={target.id} title={target.targetId}>{target.type === 'group' ? '群聊' : '私聊'} · {target.label || target.detectedNickname || target.targetId}{target.detectedNickname && target.label ? `（${target.detectedNickname}）` : ''}{!target.enabled ? '（已停用）' : ''}</span>)}</div>}
             {addingExclusions && <form className="exclude-editor" onSubmit={(event) => { event.preventDefault(); addExclude() }}>
@@ -466,8 +477,17 @@ export function App(): JSX.Element {
       .then(([nextSnapshot, nextQQConfig, nextBarkConfig, nextVersion]) => { setSnapshot(nextSnapshot); setQQConfig(nextQQConfig); setBarkConfig(nextBarkConfig); setAppVersion(nextVersion) })
       .catch((error) => setBootError(String(error)))
     return window.mercariPulse.onMonitorEvent((event) => {
+      if (event.subscriptions) {
+        const updates = new Map(event.subscriptions.map(task => [task.id, task]))
+        setSnapshot(current => current && ({
+          ...current,
+          subscriptions: current.subscriptions.map(task => updates.get(task.id) ?? task)
+        }))
+      }
       if (event.snapshot) {
         setSnapshot(event.snapshot)
+      }
+      if (event.type === 'qq-config') {
         void window.mercariPulse.getQQBotConfig().then(setQQConfig).catch(() => undefined)
       }
       if (event.item) setNotice(`${event.item.discoveryType === 'updated' ? '旧商品更新' : '发现上新'}：${event.item.name}`)
@@ -489,11 +509,18 @@ export function App(): JSX.Element {
     return () => clearTimeout(timer)
   }, [notice])
 
+  const slots = useMemo(() => countSpeedSlots(snapshot?.subscriptions ?? []), [snapshot?.subscriptions])
+  const qqTargets = useMemo(() => snapshot?.settings.qqBots.flatMap(bot => bot.targets) ?? [], [snapshot?.settings.qqBots])
+  const itemCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const item of snapshot?.recentItems ?? []) counts.set(item.subscriptionId, (counts.get(item.subscriptionId) ?? 0) + 1)
+    return counts
+  }, [snapshot?.recentItems])
   const activeCount = useMemo(() => snapshot?.subscriptions.filter((item) => item.enabled).length ?? 0, [snapshot])
   const filteredItems = useMemo(() => {
     if (!snapshot) return []
     return itemFilter === 'all' ? snapshot.globalRecentItems : snapshot.recentItems.filter((item) => item.subscriptionId === itemFilter)
-  }, [snapshot, itemFilter])
+  }, [snapshot?.recentItems, snapshot?.globalRecentItems, itemFilter])
   const filteredFavorites = useMemo(() => (snapshot?.favorites ?? []).filter((favorite) => {
     if (favoriteFilter === 'all') return true
     if (favoriteFilter === 'auction') return favorite.isAuction === true
@@ -559,10 +586,10 @@ export function App(): JSX.Element {
               } catch (error) { setNotice(error instanceof Error ? error.message : String(error)) }
             }} />
             <div className="subscription-grid" style={{ maxHeight: `${snapshot.settings.subscriptionVisibleCount * 122}px` }}>
-              {snapshot.subscriptions.map((item) => <SubscriptionCard key={item.id} item={item} qqTargets={snapshot.settings.qqBots.flatMap((bot) => bot.targets)} initialSyncing={snapshot.initialSyncingSubscriptionIds.includes(item.id)} dragging={draggingSubscriptionId === item.id} dropTarget={dragOverSubscriptionId === item.id && draggingSubscriptionId !== item.id}
+              {snapshot.subscriptions.map((item) => <SubscriptionCard key={item.id} item={item} qqTargets={qqTargets} initialSyncing={snapshot.initialSyncingSubscriptionIds.includes(item.id)} dragging={draggingSubscriptionId === item.id} dropTarget={dragOverSubscriptionId === item.id && draggingSubscriptionId !== item.id}
                 onDragStart={(id) => { setDraggingSubscriptionId(id); setDragOverSubscriptionId(undefined) }} onDragEnter={setDragOverSubscriptionId} onDragEnd={() => { setDraggingSubscriptionId(undefined); setDragOverSubscriptionId(undefined) }} onDrop={(targetId) => { const sourceId = draggingSubscriptionId; setDraggingSubscriptionId(undefined); setDragOverSubscriptionId(undefined); if (sourceId) void reorderSubscription(sourceId, targetId) }}
-                ultraFastAtCapacity={snapshot.subscriptions.filter((other) => other.id !== item.id && other.enabled && other.intervalMs <= 100).length >= snapshot.settings.maxUltraFastSubscriptions}
-                fastAtCapacity={snapshot.subscriptions.filter((other) => other.id !== item.id && other.enabled && other.intervalMs > 100 && other.intervalMs <= 500).length >= snapshot.settings.maxFastSubscriptions}
+                ultraFastAtCapacity={(!item.enabled || speedTier(item.intervalMs) !== 'ultra') && slots.ultra >= snapshot.settings.maxUltraFastSubscriptions}
+                fastAtCapacity={(!item.enabled || speedTier(item.intervalMs) !== 'fast') && slots.fast >= snapshot.settings.maxFastSubscriptions}
                 onChange={(id, patch) => void action(window.mercariPulse.updateSubscription(id, patch))}
                 onResync={async (id) => { if (await action(window.mercariPulse.resyncInitialResults(id))) setNotice('正在重新同步该关键词的初始结果') }}
                 onCheck={(id) => void action(window.mercariPulse.checkNow(id))}
@@ -575,7 +602,7 @@ export function App(): JSX.Element {
           </section>
           <section className="section-block items-section">
             <div className="section-heading"><div><h2>商品动态</h2><span>首次显示选定数量，随后显示上新；图片无法加载的商品会自动隐藏</span></div></div>
-            <div className="item-filters" role="tablist" aria-label="商品关键词分类"><button className={itemFilter === 'all' ? 'active' : ''} onClick={() => setItemFilter('all')}>全部 <span>{snapshot.globalRecentItems.length}</span></button>{snapshot.subscriptions.map((subscription) => <button key={subscription.id} className={itemFilter === subscription.id ? 'active' : ''} onClick={() => setItemFilter(subscription.id)}>{subscription.keyword} <span>{snapshot.recentItems.filter((item) => item.subscriptionId === subscription.id).length}</span></button>)}</div>
+            <div className="item-filters" role="tablist" aria-label="商品关键词分类"><button className={itemFilter === 'all' ? 'active' : ''} onClick={() => setItemFilter('all')}>全部 <span>{snapshot.globalRecentItems.length}</span></button>{snapshot.subscriptions.map((subscription) => <button key={subscription.id} className={itemFilter === subscription.id ? 'active' : ''} onClick={() => setItemFilter(subscription.id)}>{subscription.keyword} <span>{itemCounts.get(subscription.id) ?? 0}</span></button>)}</div>
             <div className="item-grid">
               {filteredItems.map((item) => <ItemCard key={`${item.subscriptionId}-${item.id}`} item={item} favorite={snapshot.favorites.some((favorite) => favorite.id === item.id)} onFavorite={(value) => void action(window.mercariPulse.addFavorite(value))} onDelete={(value) => {
                 if (confirm(`确认从商品动态中删除“${value.name}”吗？`)) {
@@ -611,7 +638,7 @@ export function App(): JSX.Element {
             <Setting label="通知声音" detail="使用操作系统的默认提示音"><label className="switch"><input type="checkbox" checked={snapshot.settings.soundEnabled} onChange={(e) => void action(window.mercariPulse.updateSettings({ soundEnabled: e.target.checked }))} /><span /></label></Setting>
             <Setting label="开机自动启动" detail="登录 Windows 后自动启动 Mercari Pulse；可与“启动时最小化”组合使用"><label className="switch"><input type="checkbox" checked={snapshot.settings.launchAtStartup} onChange={(e) => void action(window.mercariPulse.updateSettings({ launchAtStartup: e.target.checked }))} /><span /></label></Setting>
             <Setting label="启动时最小化" detail="应用启动后直接驻留系统托盘"><label className="switch"><input type="checkbox" checked={snapshot.settings.launchMinimized} onChange={(e) => void action(window.mercariPulse.updateSettings({ launchMinimized: e.target.checked }))} /><span /></label></Setting>
-            <Setting label="默认检查间隔" detail="0.1 秒与 0.5 秒模式请求频繁，更容易触发限流"><select value={snapshot.settings.defaultIntervalMs} onChange={(e) => void action(window.mercariPulse.updateSettings({ defaultIntervalMs: Number(e.target.value) }))}><option value="100">0.1 秒（极速）</option><option value="500">0.5 秒（快速）</option><option value="1000">1 秒</option><option value="2000">2 秒</option><option value="5000">5 秒</option><option value="10000">10 秒</option></select></Setting>
+            <Setting label="默认检查间隔" detail="0.1 秒与 0.5 秒模式请求频繁，更容易触发限流"><select value={snapshot.settings.defaultIntervalMs} onChange={(e) => void action(window.mercariPulse.updateSettings({ defaultIntervalMs: Number(e.target.value) }))}><IntervalOptions /></select></Setting>
             <Setting label="当前版本" detail="版本号由当前运行的安装包自动读取"><span className="app-version-badge">V{appVersion || '读取中'}</span></Setting>
           </section>
           {barkConfig && <BarkSettingsPanel config={barkConfig} onChange={setBarkConfig} onNotice={setNotice} />}

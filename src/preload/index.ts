@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { AppSettings, BulkSubscriptionPatch, MercariItem, MonitorEvent, NewSubscription, QQCommandPanelSyncResult, SaveBarkConfigInput, SaveQQBotConfigInput, Subscription } from '../shared/types'
+import type { PreferencePatch, BulkSubscriptionPatch, MercariItem, MonitorEvent, NewSubscription, QQCommandPanelSyncResult, SaveBarkConfigInput, SaveQQBotConfigInput, Subscription } from '../shared/types'
 
 contextBridge.exposeInMainWorld('mercariPulse', {
   getAppVersion: () => ipcRenderer.invoke('app:get-version'),
@@ -13,7 +13,7 @@ contextBridge.exposeInMainWorld('mercariPulse', {
   addFavorite: (item: MercariItem) => ipcRenderer.invoke('favorites:add', item),
   addFavoriteByReference: (value: string) => ipcRenderer.invoke('favorites:add-by-reference', value),
   removeFavorite: (itemId: string) => ipcRenderer.invoke('favorites:remove', itemId),
-  updateSettings: (patch: Partial<AppSettings>) => ipcRenderer.invoke('settings:update', patch),
+  updateSettings: (patch: PreferencePatch) => ipcRenderer.invoke('settings:update', patch),
   checkNow: (id: string) => ipcRenderer.invoke('monitor:check-now', id),
   resyncInitialResults: (id: string) => ipcRenderer.invoke('monitor:resync-initial', id),
   checkAllNow: () => ipcRenderer.invoke('monitor:check-all-now'),

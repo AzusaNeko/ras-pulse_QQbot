@@ -32,6 +32,20 @@ export class SecretStore {
     await this.mutate((entries) => { entries[botId] = encrypted })
   }
 
+  async replaceWithRollback(id: string, value: string, save: () => Promise<void>): Promise<void> {
+    const previous = (await this.readEncrypted())[id]
+    await this.set(id, value)
+    try {
+      await save()
+    } catch (error) {
+      await this.mutate(entries => {
+        if (previous) entries[id] = previous
+        else delete entries[id]
+      })
+      throw error
+    }
+  }
+
   async delete(secretId: string): Promise<void> {
     await this.mutate((entries) => { delete entries[secretId] })
   }

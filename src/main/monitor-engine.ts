@@ -1,20 +1,20 @@
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
+import { preferenceKeys, type PreferencePatch, type QQBotAccount } from '../shared/types'
 import type { AppSnapshot, AppSettings, BulkSubscriptionPatch, FavoriteUpdate, LogLevel, MercariItem, NewSubscription, Subscription } from '../shared/types'
 import { matchesExcludeKeyword } from './exclude-keywords'
-import type { ItemDetailSource, ItemImageValidator, ItemSource } from './mercari-client'
-import { isMercariShopsItem } from './mercari-item-url'
+import type { ItemDetailSource, ItemSource } from './mercari-client'
+import { isMercariAccessBlocked, ListingValidator } from './listing-validator'
 import { isSoldMercariStatus } from '../shared/mercari-status'
 import type { ObservedListing, PersistedState, StateStore } from './store'
+import { countSpeedSlots, speedTier, ULTRA_FAST_INTERVAL_MS as MIN_INTERVAL_MS } from '../shared/intervals'
 
-const MIN_INTERVAL_MS = 100
-const ULTRA_FAST_INTERVAL_MS = 100
-const FAST_INTERVAL_MS = 500
 /** At most this many activity records are retained for one monitored keyword. */
 const MAX_RECENT_ITEMS_PER_KEYWORD = 200
 /** Display-only cap for the aggregate “全部” activity feed. */
 const MAX_GLOBAL_RECENT_ITEMS = 300
 const MAX_SEEN_IDS = 500
+const VALIDATIONS_PER_KEYWORD = 6
 const STALLED_CHECK_GRACE_MS = 15_000
 /** Allows for Mercari/index clock skew without treating old search results as new. */
 const NEW_LISTING_CLOCK_SKEW_MS = 2 * 60_000
@@ -35,18 +35,25 @@ function clampSpeedQuota(value: number): number {
 
 export interface EngineEvents {
   snapshot: [AppSnapshot]
+  progress: [Subscription]
+  qqConfig: []
   newItem: [MercariItem]
   favoriteUpdate: [FavoriteUpdate]
 }
 
 export class MonitorEngine extends EventEmitter<EngineEvents> {
   private state!: PersistedState
+  private readonly validator: ListingValidator
   private readonly timers = new Map<string, NodeJS.Timeout>()
-  private readonly running = new Set<string>()
+  private readonly running = new Map<string, AbortController>()
+  private readonly pendingOffline = new Map<string, Set<string>>()
+  private stopped = false
+  private savePending = false
   private readonly baselineRetryAt = new Map<string, number>()
   /** Existing tasks silently absorb search results from the time the app was offline. */
   private readonly startupResyncPending = new Set<string>()
   private readonly baselineEmptyAttempts = new Map<string, number>()
+  private feedTimer: NodeJS.Timeout | undefined
   private healthTimer: NodeJS.Timeout | undefined
   private favoriteTimer: NodeJS.Timeout | undefined
   private favoritesRunning = false
@@ -55,9 +62,13 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   constructor(
     private readonly source: ItemSource,
     private readonly store: StateStore
-  ) { super() }
+  ) {
+    super()
+    this.validator = new ListingValidator(source)
+  }
 
   async start(): Promise<void> {
+    this.stopped = false
     this.state = await this.store.load()
     const retained = this.retainRecentItems(this.state.recentItems)
     if (retained.length !== this.state.recentItems.length) {
@@ -66,6 +77,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     }
     this.startedAt = Date.now()
     this.startupResyncPending.clear()
+    this.pendingOffline.clear()
     for (const subscription of this.state.subscriptions) {
       if (this.state.baselineReadyBySubscription[subscription.id]) this.startupResyncPending.add(subscription.id)
     }
@@ -81,19 +93,32 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   }
 
   stop(): void {
+    this.stopped = true
+    for (const controller of this.running.values()) controller.abort()
     for (const timer of this.timers.values()) clearTimeout(timer)
     this.timers.clear()
+    if (this.feedTimer) clearTimeout(this.feedTimer)
+    this.feedTimer = undefined
     if (this.healthTimer) clearInterval(this.healthTimer)
     this.healthTimer = undefined
     if (this.favoriteTimer) clearInterval(this.favoriteTimer)
     this.favoriteTimer = undefined
   }
 
+  windowsNotificationsEnabled(id: string): boolean {
+    return this.state.subscriptions.find(task => task.id === id)?.windowsNotificationsEnabled === true
+  }
+
+  settings(): AppSettings {
+    return structuredClone(this.state.settings)
+  }
+
   snapshot(): AppSnapshot {
+    const recentItems = structuredClone(this.state.recentItems)
     return {
       subscriptions: structuredClone(this.state.subscriptions),
-      recentItems: structuredClone(this.state.recentItems),
-      globalRecentItems: structuredClone(this.state.recentItems.slice(0, MAX_GLOBAL_RECENT_ITEMS)),
+      recentItems,
+      globalRecentItems: recentItems.slice(0, MAX_GLOBAL_RECENT_ITEMS),
       favorites: structuredClone(this.state.favorites),
       logs: structuredClone(this.state.logs),
       settings: structuredClone(this.state.settings),
@@ -136,7 +161,10 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     const subscription = this.requireSubscription(id)
     const intervalMs = Math.max(MIN_INTERVAL_MS, patch.intervalMs ?? subscription.intervalMs)
     this.ensureSpeedSlot(intervalMs, id, patch.enabled ?? subscription.enabled)
+    this.running.get(id)?.abort()
     Object.assign(subscription, patch, {
+      cooldownUntil: subscription.cooldownUntil,
+      status: (patch.enabled ?? subscription.enabled) ? ((subscription.cooldownUntil ?? 0) > Date.now() ? 'backoff' : 'watching') : 'paused',
       id,
       intervalMs
     })
@@ -170,6 +198,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
       throw new Error('统一查询时间只支持 1 秒或更慢；0.1/0.5 秒模式请在对应关键词中单独设置。')
     }
     for (const subscription of this.state.subscriptions) {
+      if (patch.monitorUpdates !== undefined) this.running.get(subscription.id)?.abort()
       if (intervalMs !== undefined) subscription.intervalMs = intervalMs
       if (patch.monitorUpdates !== undefined) subscription.monitorUpdates = patch.monitorUpdates
       if (patch.windowsNotificationsEnabled !== undefined) subscription.windowsNotificationsEnabled = patch.windowsNotificationsEnabled
@@ -187,6 +216,8 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
 
   async remove(id: string, removeRelatedItems = false): Promise<AppSnapshot> {
     const removed = this.requireSubscription(id)
+    this.running.get(id)?.abort()
+    this.pendingOffline.delete(id)
     this.state.subscriptions = this.state.subscriptions.filter((item) => item.id !== id)
     if (removeRelatedItems) {
       this.state.recentItems = this.state.recentItems.filter((item) => item.subscriptionId !== id)
@@ -233,6 +264,27 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     return this.snapshot()
   }
 
+  async updatePreferences(patch: PreferencePatch): Promise<AppSnapshot> {
+    if (Object.keys(patch).some(key => !preferenceKeys.some(allowed => allowed === key))) {
+      throw new Error('请通过专用设置保存通知通道配置')
+    }
+    return this.updateSettings(patch)
+  }
+
+  async saveQQBot(bot: QQBotAccount): Promise<void> {
+    const previous = this.state.settings.qqBots
+    const accounts = [...previous]
+    const index = accounts.findIndex(entry => entry.id === bot.id)
+    if (index < 0) accounts.push(bot)
+    else accounts[index] = bot
+    try {
+      await this.updateSettings({ qqBots: accounts })
+    } catch (error) {
+      if (this.state.settings.qqBots === accounts) this.state.settings.qqBots = previous
+      throw error
+    }
+  }
+
   async updateSettings(patch: Partial<AppSettings>): Promise<AppSnapshot> {
     const maxUltraFastSubscriptions = patch.maxUltraFastSubscriptions === undefined
       ? this.state.settings.maxUltraFastSubscriptions
@@ -240,12 +292,12 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     const maxFastSubscriptions = patch.maxFastSubscriptions === undefined
       ? this.state.settings.maxFastSubscriptions
       : clampSpeedQuota(patch.maxFastSubscriptions)
-    const runningUltraFast = this.state.subscriptions.filter((item) => item.enabled && item.intervalMs <= ULTRA_FAST_INTERVAL_MS).length
-    const runningFast = this.state.subscriptions.filter((item) => item.enabled && item.intervalMs > ULTRA_FAST_INTERVAL_MS && item.intervalMs <= FAST_INTERVAL_MS).length
+    const { ultra: runningUltraFast, fast: runningFast } = countSpeedSlots(this.state.subscriptions)
     if (runningUltraFast > maxUltraFastSubscriptions) throw new Error(`当前有 ${runningUltraFast} 个关键词使用 0.1 秒极速模式，请先调整任务后再降低配额。`)
     if (runningFast > maxFastSubscriptions) throw new Error(`当前有 ${runningFast} 个关键词使用 0.5 秒快速模式，请先调整任务后再降低配额。`)
     this.state.settings = { ...this.state.settings, ...patch, maxUltraFastSubscriptions, maxFastSubscriptions }
     await this.persistAndEmit()
+    if (patch.qqBots) this.emit('qqConfig')
     return this.snapshot()
   }
 
@@ -256,6 +308,10 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   /** Appends a keyword's newest initial cards without replaying any notifications. */
   async resyncInitialResults(id: string): Promise<AppSnapshot> {
     const subscription = this.requireSubscription(id)
+    if ((subscription.cooldownUntil ?? 0) > Date.now()) return this.snapshot()
+    this.running.get(id)?.abort()
+    this.startupResyncPending.delete(id)
+    this.pendingOffline.delete(id)
     this.state.baselineReadyBySubscription[id] = false
     this.baselineEmptyAttempts.delete(id)
     this.baselineRetryAt.delete(id)
@@ -293,33 +349,41 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     const oldTimer = this.timers.get(id)
     if (oldTimer) clearTimeout(oldTimer)
     const subscription = this.state.subscriptions.find((item) => item.id === id)
-    if (!subscription?.enabled) return
+    if (this.stopped || !subscription?.enabled) return
     const backoff = Math.min(60_000, subscription.intervalMs * 2 ** subscription.consecutiveErrors)
     const coolingDelay = Math.max(0, (subscription.cooldownUntil ?? 0) - Date.now())
-    const timer = setTimeout(() => void this.check(id), Math.max(delay ?? backoff, coolingDelay))
+    const timer = setTimeout(() => {
+      void this.check(id).catch(error => console.error('监控任务保存失败', error))
+    }, Math.max(delay ?? backoff, coolingDelay))
     timer.unref()
     this.timers.set(id, timer)
   }
 
   private async check(id: string, manual = false): Promise<void> {
     const subscription = this.state.subscriptions.find((item) => item.id === id)
-    if (!subscription || (!subscription.enabled && !manual) || this.running.has(id)) return
-    if (!manual && (subscription.cooldownUntil ?? 0) > Date.now()) {
+    if ((this.stopped && !manual) || !subscription || (!subscription.enabled && !manual) || this.running.has(id)) return
+    if ((subscription.cooldownUntil ?? 0) > Date.now()) {
       subscription.status = 'backoff'
       this.schedule(id)
       this.emitSnapshot()
       return
     }
-    this.running.add(id)
+    const controller = new AbortController()
+    const { signal } = controller
+    this.running.set(id, controller)
     subscription.status = 'checking'
-    subscription.lastCheckedAt = Date.now()
-    this.emitSnapshot()
+    const started = Date.now()
+    subscription.lastCheckedAt = started
+    const recovering = subscription.consecutiveErrors > 0 || subscription.cooldownUntil != null
+    let dirty = true
     try {
       const prior = this.state.seenBySubscription[id]
       // Preserve Mercari's returned “newest” ranking. Its `created` field can
       // reflect the original listing time rather than the web-search position.
-      const items = (await this.source.search(subscription, { includeSold: !prior }))
-        .filter((item) => !matchesExcludeKeyword(item.name, subscription.excludeKeyword))
+      const results = (await this.source.search(subscription, { includeSold: !prior }))
+        .filter(item => matchesSubscription(item, subscription))
+      if (signal.aborted) return
+      const items = [...new Map(results.map(item => [item.id, item])).values()]
       const seen = new Set(prior ?? [])
       subscription.status = subscription.enabled ? 'watching' : 'paused'
       subscription.lastSuccessAt = Date.now()
@@ -327,110 +391,91 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
       subscription.error = undefined
       subscription.cooldownUntil = undefined
 
-      if (prior) {
-        if (this.startupResyncPending.delete(id)) {
-          // The app may have been closed while items appeared. Add listings
-          // that were not in the previous seen baseline to the activity feed,
-          // but deliberately do not emit `newItem`: no desktop or QQ replay
-          // should occur just because the app restarted.
-          const offlineItems = await this.withAccessibleImages(items.filter((item) => !seen.has(item.id)))
-          const nextSeen = [...new Set([...items.map((item) => item.id), ...seen])].slice(0, MAX_SEEN_IDS)
-          this.state.seenBySubscription[id] = nextSeen
-          this.recordObservedUpdates(id, items, nextSeen)
-          for (const item of offlineItems.reverse()) {
-            item.discoveryType = 'offline'
-            this.state.recentItems = this.retainRecentItems([
-              item,
-              ...this.state.recentItems.filter((old) => !(old.subscriptionId === item.subscriptionId && old.id === item.id))
-            ])
-          }
-          this.recordLog('info', `启动同步完成：${subscription.keyword}，已补充 ${offlineItems.length} 条离线期间上新（不发送通知）。`)
-          return
-        }
-        const wasWaitingForInitialBaseline = !this.state.baselineReadyBySubscription[id]
-        await this.retryMissingBaseline(id, subscription, items, manual)
-        if (wasWaitingForInitialBaseline) {
-          // A delayed first result is still a baseline, never a new-item alert.
-          const nextSeen = [...new Set([...items.map((item) => item.id), ...seen])].slice(0, MAX_SEEN_IDS)
-          this.state.seenBySubscription[id] = nextSeen
-          this.recordObservedUpdates(id, items, nextSeen)
-          return
-        }
-        const unseenItems = items.filter((candidate) => !seen.has(candidate.id))
-        const previousUpdates = this.state.observedUpdatesBySubscription[id] ?? {}
-        const editedItems = subscription.monitorUpdates
-          ? items.filter((candidate) => seen.has(candidate.id) && candidate.updatedAt != null && previousUpdates[candidate.id] != null && candidate.updatedAt > previousUpdates[candidate.id].updatedAt)
-          : []
-        // A newly-created subscription can receive an incomplete first search
-        // page, then older indexed listings on the next poll. Those listings
-        // must be remembered, but can never be surfaced as a new arrival.
-        const staleItems = unseenItems.filter((candidate) => !this.wasListedAfterMonitoringStarted(candidate, subscription))
-        const staleIds = new Set(staleItems.map((candidate) => candidate.id))
-        // A listing can be old but freshly edited, then re-enter Mercari's
-        // newest search results. It was not part of our baseline, so there is
-        // no former snapshot to diff; still surface it as an old-item update
-        // instead of silently discarding it as an ordinary delayed old result.
-        const firstObservedOldUpdates = subscription.monitorUpdates
-          ? staleItems.filter((candidate) => this.wasUpdatedAfterMonitoringStarted(candidate, subscription))
-          : []
-        const oldUpdateIds = new Set(firstObservedOldUpdates.map((candidate) => candidate.id))
-        const ordinaryStaleIds = new Set(staleItems
-          .filter((candidate) => !oldUpdateIds.has(candidate.id))
-          .map((candidate) => candidate.id))
-        const newItems = await this.withAccessibleImages(unseenItems.filter((candidate) => !staleIds.has(candidate.id)))
-        const visibleFirstObservedOldUpdates = await this.withAccessibleImages(firstObservedOldUpdates)
-        // Do not mark a new item as seen until its image has passed validation.
-        // A temporary CDN timeout must let the next poll retry the item instead
-        // of silently discarding it forever.
-        const acceptedIds = new Set([...newItems, ...visibleFirstObservedOldUpdates].map((item) => item.id))
-        const nextSeen = [...new Set([
-          ...items.filter((item) => seen.has(item.id) || acceptedIds.has(item.id) || ordinaryStaleIds.has(item.id)).map((item) => item.id),
-          ...seen
-        ])].slice(0, MAX_SEEN_IDS)
-        this.state.seenBySubscription[id] = nextSeen
-        for (const item of newItems.reverse()) {
-          item.discoveryType = 'new'
-          this.state.recentItems = this.retainRecentItems([
-            item,
-            ...this.state.recentItems.filter((old) => !(old.subscriptionId === item.subscriptionId && old.id === item.id))
-          ])
-          this.recordLog('info', `发现上新：${subscription.keyword} · ${item.name}`)
-          this.emit('newItem', item)
-        }
-        for (const item of visibleFirstObservedOldUpdates.reverse()) {
-          item.discoveryType = 'updated'
-          item.updateSummary = '旧商品在监控开始后被编辑，首次进入搜索结果'
-          this.state.recentItems = this.retainRecentItems([
-            item,
-            ...this.state.recentItems.filter((old) => !(old.subscriptionId === item.subscriptionId && old.id === item.id))
-          ])
-          this.recordLog('info', `发现旧商品更新：${subscription.keyword} · ${item.name}（${item.updateSummary}）`)
-          this.emit('newItem', item)
-        }
-        const visibleEdits = await this.withAccessibleImages(editedItems)
-        for (const item of visibleEdits.reverse()) {
-          item.discoveryType = 'updated'
-          item.updateSummary = this.describeListingUpdate(previousUpdates[item.id], item)
-          this.state.recentItems = this.retainRecentItems([
-            item,
-            ...this.state.recentItems.filter((old) => !(old.subscriptionId === item.subscriptionId && old.id === item.id))
-          ])
-          this.recordLog('info', `旧商品更新：${subscription.keyword} · ${item.name}（${item.updateSummary}）`)
-          // Updates intentionally use the same event as a new listing: this
-          // keeps desktop and QQ delivery rules consistent with ordinary alerts.
-          this.emit('newItem', item)
-        }
-        this.recordObservedUpdates(id, [...items, ...newItems, ...visibleEdits], nextSeen)
-      } else {
-        this.startupResyncPending.delete(id)
-        // Baseline entries intentionally count as seen even if a thumbnail is
-        // unavailable, so pre-existing listings never become false "new" alerts.
-        const nextSeen = [...new Set([...items.map((item) => item.id), ...seen])].slice(0, MAX_SEEN_IDS)
+      if (!prior || !this.state.baselineReadyBySubscription[id]) {
+        // Baseline entries never generate live alerts, even when images retry.
+        await this.retryMissingBaseline(id, subscription, items, !prior || manual, signal)
+        if (signal.aborted) return
+        const nextSeen = [...new Set([...items.map(item => item.id), ...seen])].slice(0, MAX_SEEN_IDS)
         this.state.seenBySubscription[id] = nextSeen
         this.recordObservedUpdates(id, items, nextSeen)
-        await this.retryMissingBaseline(id, subscription, items, true)
+        return
       }
+
+      const startup = this.startupResyncPending.has(id)
+      const offline = this.pendingOffline.get(id) ?? new Set<string>()
+      if (startup) {
+        for (const item of items) if (!seen.has(item.id)) offline.add(item.id)
+        this.pendingOffline.set(id, offline)
+      }
+      const previous = this.state.observedUpdatesBySubscription[id] ?? {}
+      const candidates: MercariItem[] = []
+      for (const item of items) {
+        const old = previous[item.id]
+        if (seen.has(item.id)) {
+          if (!startup && subscription.monitorUpdates && old && item.updatedAt != null && item.updatedAt > old.updatedAt) {
+            candidates.push({ ...item, discoveryType: 'updated' })
+          }
+        } else if (offline.has(item.id)) {
+          candidates.push({ ...item, discoveryType: 'offline' })
+        } else if (this.wasListedAfterMonitoringStarted(item, subscription)) {
+          candidates.push({ ...item, discoveryType: 'new' })
+        } else if (subscription.monitorUpdates && this.wasUpdatedAfterMonitoringStarted(item, subscription)) {
+          candidates.push({ ...item, discoveryType: 'updated' })
+        } else {
+          seen.add(item.id)
+        }
+      }
+
+      // Heartbeats are transient. Do not rewrite the complete JSON file,
+      // clone the feed or rebuild 500 snapshots on an unchanged search.
+      if (!startup && !candidates.length && items.every((item, index) =>
+        prior[index] === item.id && (item.updatedAt == null || previous[item.id]?.updatedAt === item.updatedAt)
+      )) {
+        dirty = recovering
+        return
+      }
+      // Commit verified changes individually so cancellation never consumes a pending edit.
+      const ranks = new Map(candidates.map((item, index) => [item.id, index]))
+      const accepted = new Set<MercariItem>()
+      await this.withAccessibleImages(candidates, subscription, signal, item => {
+        if (item.discoveryType === 'updated') {
+          const old = previous[item.id]
+          item.updateSummary = old ? this.describeListingUpdate(old, item) : '旧商品在监控开始后被编辑，首次进入搜索结果'
+        }
+        seen.add(item.id)
+        offline.delete(item.id)
+        this.state.seenBySubscription[id] = [item.id, ...this.state.seenBySubscription[id].filter(key => key !== item.id)].slice(0, MAX_SEEN_IDS)
+        const observed = this.toObservedListing(item)
+        if (observed) (this.state.observedUpdatesBySubscription[id] ??= {})[item.id] = observed
+        const recent = this.state.recentItems.filter(old => old.subscriptionId !== id || old.id !== item.id)
+        const rank = ranks.get(item.id)!
+        let position = 0
+        for (const [i, sibling] of recent.entries()) {
+          if (!accepted.has(sibling)) continue
+          if (ranks.get(sibling.id)! > rank) { position = i; break }
+          position = i + 1
+        }
+        recent.splice(position, 0, item)
+        this.state.recentItems = this.retainRecentItems(recent)
+        accepted.add(item)
+        if (item.discoveryType === 'offline') return
+        this.recordLog('info', `${item.discoveryType === 'new' ? '发现上新' : '旧商品更新'}：${subscription.keyword} · ${item.name}${item.updateSummary ? '（' + item.updateSummary + '）' : ''}`)
+        this.emit('newItem', item)
+        // Surface the card during long batches without cloning the whole feed per listing.
+        if (!this.stopped) this.feedTimer ??= setTimeout(() => this.emitSnapshot(), 40)
+      })
+      if (signal.aborted) return
+      if (startup) {
+        this.startupResyncPending.delete(id)
+        this.recordLog('info', `启动同步完成：${subscription.keyword}，已补充 ${accepted.size} 条离线期间上新（不发送通知）。`)
+      }
+      if (!offline.size) this.pendingOffline.delete(id)
+      const nextSeen = [...new Set([...items.filter(item => seen.has(item.id)).map(item => item.id), ...seen])].slice(0, MAX_SEEN_IDS)
+      this.state.seenBySubscription[id] = nextSeen
+      this.recordObservedUpdates(id, [...items.filter(item => !ranks.has(item.id)), ...accepted], nextSeen)
     } catch (error) {
+      if (signal.aborted) return
+      controller.abort() // discard late siblings after a failed validation batch
       subscription.consecutiveErrors += 1
       subscription.status = subscription.consecutiveErrors >= 5 ? 'error' : 'backoff'
       const message = error instanceof Error ? error.message : String(error)
@@ -443,9 +488,23 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
       }
       this.recordLog(subscription.consecutiveErrors >= 5 ? 'error' : 'warn', `监控检查失败：${subscription.keyword} · ${subscription.error}`)
     } finally {
-      this.running.delete(id)
-      await this.persistAndEmit()
-      this.schedule(id)
+      if (signal.aborted && subscription.status === 'checking') {
+        subscription.status = subscription.enabled ? 'watching' : 'paused'
+      }
+      try {
+        if ((manual || !this.stopped) && this.state.subscriptions.includes(subscription)) {
+          if (dirty || this.savePending) await this.persistAndEmit()
+          else this.emit('progress', { ...subscription })
+        }
+      } finally {
+        this.running.delete(id)
+        // Target the next unmissed start slot. Never catch up by bursting,
+        // and always leave error backoff and access cooldown intact.
+        const elapsed = Math.max(0, Date.now() - started)
+        const interval = subscription.intervalMs
+        const delay = Math.max(1, Math.ceil(elapsed / interval)) * interval - elapsed
+        this.schedule(id, subscription.consecutiveErrors ? undefined : signal.aborted ? 20 : delay)
+      }
     }
   }
 
@@ -474,6 +533,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
         const original: MercariItem = { ...favorite, detectedAt: Date.now(), subscriptionId: 'favorite', keyword: '收藏' }
         try {
           const latest = await details.getItem(original)
+          if (!this.state.favorites.includes(favorite) || this.stopped) continue
           favorite.lastCheckedAt = Date.now()
           if (!latest) continue
           const priceChanged = latest.price !== favorite.price
@@ -486,8 +546,8 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
           favorite.isAuction = latest.isAuction
           favorite.error = undefined
           if (priceChanged || sold) {
-          if (priceChanged) favorite.previousPrice = previousPrice
-          favorite.lastChangedAt = Date.now()
+            if (priceChanged) favorite.previousPrice = previousPrice
+            favorite.lastChangedAt = Date.now()
             this.recordLog('info', `收藏商品状态变化：${favorite.name}${sold ? ' · 已售出' : ''}${priceChanged ? ` · 价格 ¥${previousPrice.toLocaleString('ja-JP')} → ¥${favorite.price.toLocaleString('ja-JP')}` : ''}`)
             this.emit('favoriteUpdate', { favorite: structuredClone(favorite), priceChanged, sold })
           }
@@ -512,17 +572,25 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     return retained
   }
 
-  private async withAccessibleImages(items: MercariItem[]): Promise<MercariItem[]> {
-    const validator = this.source as ItemSource & Partial<ItemImageValidator>
-    const details = this.source as ItemSource & Partial<ItemDetailSource>
-    const outcomes = await Promise.all(items.map(async (item) => {
-      let enriched = item
-      if (details.getItem && !isMercariShopsItem(item)) {
-        try { enriched = (await details.getItem(item)) ?? item } catch { /* Keep the listing when detail lookup is temporarily unavailable. */ }
+  private async withAccessibleImages(
+    items: MercariItem[], subscription: Subscription, signal: AbortSignal, onReady?: (item: MercariItem) => void
+  ): Promise<MercariItem[]> {
+    const ready = new Map<string, MercariItem>()
+    let next = 0
+    const worker = async (): Promise<void> => {
+      while (next < items.length && !signal.aborted) {
+        const item = items[next++]
+        const enriched = await this.validator.check(item, signal)
+        if (signal.aborted) return
+        if (!enriched || !matchesSubscription(enriched, subscription)) continue
+        enriched.subscriptionId = subscription.id
+        enriched.keyword = subscription.keyword
+        ready.set(item.id, enriched)
+        onReady?.(enriched)
       }
-      return { item: enriched, accessible: validator.isImageAccessible ? await validator.isImageAccessible(enriched) : true }
-    }))
-    return outcomes.flatMap((outcome) => outcome.accessible ? [outcome.item] : [])
+    }
+    await Promise.all(Array.from({ length: Math.min(items.length, VALIDATIONS_PER_KEYWORD) }, worker))
+    return items.flatMap(item => ready.get(item.id) ?? [])
   }
 
   private recordLog(level: LogLevel, message: string): void {
@@ -552,7 +620,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     return items.filter((item) => !isSoldMercariStatus(item.status)).slice(0, count)
   }
 
-  private async retryMissingBaseline(id: string, subscription: Subscription, items: MercariItem[], manual: boolean): Promise<void> {
+  private async retryMissingBaseline(id: string, subscription: Subscription, items: MercariItem[], manual: boolean, signal: AbortSignal): Promise<void> {
     if (this.state.baselineReadyBySubscription[id]) return
     const nextRetry = this.baselineRetryAt.get(id) ?? 0
     if (!manual && Date.now() < nextRetry) return
@@ -571,9 +639,10 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
       }
       return
     }
-    const baselineItems = (await this.withAccessibleImages(candidates))
+    const baselineItems = (await this.withAccessibleImages(candidates, subscription, signal))
       .filter((item) => !isSoldMercariStatus(item.status))
       .map((item) => ({ ...item, discoveryType: 'baseline' as const }))
+    if (signal.aborted) return
     if (!baselineItems.length) {
       this.baselineRetryAt.set(id, Date.now() + BASELINE_RETRY_DELAY_MS)
       this.recordLog('info', `初始同步等待重试：${subscription.keyword} 的商品图片暂不可用。`)
@@ -632,13 +701,10 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   }
 
   private ensureSpeedSlot(intervalMs: number, currentId: string | undefined, enabled: boolean): void {
-    if (!enabled || intervalMs > FAST_INTERVAL_MS) return
-    const ultraFast = intervalMs <= ULTRA_FAST_INTERVAL_MS
-    const used = this.state.subscriptions.filter((subscription) => subscription.id !== currentId && subscription.enabled && (
-      ultraFast
-        ? subscription.intervalMs <= ULTRA_FAST_INTERVAL_MS
-        : subscription.intervalMs > ULTRA_FAST_INTERVAL_MS && subscription.intervalMs <= FAST_INTERVAL_MS
-    )).length
+    const tier = speedTier(intervalMs)
+    if (!enabled || tier === 'normal') return
+    const ultraFast = tier === 'ultra'
+    const used = countSpeedSlots(this.state.subscriptions, currentId)[tier]
     const limit = ultraFast ? this.state.settings.maxUltraFastSubscriptions : this.state.settings.maxFastSubscriptions
     if (used >= limit) {
       throw new Error(`${ultraFast ? '0.1 秒极速模式' : '0.5 秒快速模式'}配额已满（${limit} 个），请在“个性化设置”中提高配额或调整其他任务。`)
@@ -646,15 +712,25 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   }
 
   private async persistAndEmit(): Promise<void> {
-    await this.store.save(this.state)
+    try {
+      await this.store.save(this.state)
+      this.savePending = false
+    } catch (error) {
+      this.savePending = true
+      throw error
+    }
     this.emitSnapshot()
   }
 
   private emitSnapshot(): void {
+    if (this.feedTimer) clearTimeout(this.feedTimer)
+    this.feedTimer = undefined
     this.emit('snapshot', this.snapshot())
   }
 }
 
-function isMercariAccessBlocked(message: string): boolean {
-  return /(?:Mercari(?:\s+\w+)*\s+API\s+(?:403|429)\b|\b(?:403|429)\b|forbidden|access denied|too many requests|rate limit|captcha|访问(?:被)?(?:限制|拒绝))/i.test(message)
+function matchesSubscription(item: MercariItem, subscription: Subscription): boolean {
+  return !matchesExcludeKeyword(item.name, subscription.excludeKeyword)
+    && (subscription.minPrice == null || item.price >= subscription.minPrice)
+    && (!subscription.maxPrice || item.price <= subscription.maxPrice)
 }

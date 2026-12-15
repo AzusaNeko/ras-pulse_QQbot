@@ -77,7 +77,7 @@ export class QQBotNotifier {
       scope: target.type,
       targetId: target.targetId.trim()
     }, content)))
-    if (this.isProductImageUrl(item.thumbnail)) {
+    if (isSupportedMercariImageUrl(item.thumbnail)) {
       void this.sendImageInBackground(client, targets, item.thumbnail)
     }
     return this.summarizeOutcomes(outcomes, targets)
@@ -223,10 +223,6 @@ export class QQBotNotifier {
     const failedTargets = outcomes.flatMap((outcome, index) => outcome.status === 'rejected' ? [targets[index]] : [])
     for (const target of failedTargets) console.warn(`QQ 推送失败：${this.targetName(target)}`)
     return { delivered: outcomes.length - failedTargets.length, failed: failedTargets.length }
-  }
-
-  private isProductImageUrl(url: string | undefined): url is string {
-    return isSupportedMercariImageUrl(url)
   }
 
   private getClient(appId: string, secret: string): QQBot {

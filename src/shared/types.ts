@@ -143,6 +143,14 @@ export interface AppSettings {
   bark: BarkSettings
 }
 
+export const preferenceKeys = [
+  'notificationsEnabled', 'soundEnabled', 'notificationIncludeImage', 'notificationIncludeName',
+  'notificationIncludePrice', 'launchAtStartup', 'launchMinimized', 'defaultIntervalMs',
+  'maxUltraFastSubscriptions', 'maxFastSubscriptions', 'subscriptionVisibleCount', 'theme'
+] as const satisfies readonly (keyof AppSettings)[]
+
+export type PreferencePatch = Partial<Pick<AppSettings, typeof preferenceKeys[number]>>
+
 export type QQBotTargetType = 'group' | 'c2c'
 
 export interface QQBotAccount {
@@ -224,7 +232,8 @@ export interface BulkSubscriptionPatch {
 }
 
 export interface MonitorEvent {
-  type: 'snapshot' | 'new-item' | 'favorite-update'
+  type: 'snapshot' | 'new-item' | 'favorite-update' | 'progress' | 'qq-config'
+  subscriptions?: Subscription[]
   snapshot?: AppSnapshot
   item?: MercariItem
   favoriteUpdate?: FavoriteUpdate
@@ -242,7 +251,7 @@ export interface MercariPulseApi {
   addFavorite(item: MercariItem): Promise<AppSnapshot>
   addFavoriteByReference(value: string): Promise<AppSnapshot>
   removeFavorite(itemId: string): Promise<AppSnapshot>
-  updateSettings(patch: Partial<AppSettings>): Promise<AppSnapshot>
+  updateSettings(patch: PreferencePatch): Promise<AppSnapshot>
   checkNow(id: string): Promise<void>
   resyncInitialResults(id: string): Promise<AppSnapshot>
   checkAllNow(): Promise<{ requested: number; skipped: number }>
