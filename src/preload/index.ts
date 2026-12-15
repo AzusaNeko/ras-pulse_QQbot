@@ -9,7 +9,7 @@ contextBridge.exposeInMainWorld('mercariPulse', {
   reorderSubscriptions: (ids: string[]) => ipcRenderer.invoke('monitor:reorder', ids),
   updateAllSubscriptions: (patch: BulkSubscriptionPatch) => ipcRenderer.invoke('monitor:update-all', patch),
   removeSubscription: (id: string, removeRelatedItems: boolean) => ipcRenderer.invoke('monitor:remove', id, removeRelatedItems),
-  dismissRecentItem: (subscriptionId: string, itemId: string) => ipcRenderer.invoke('monitor:dismiss-item', subscriptionId, itemId),
+  dismissRecentItem: (subscriptionId: string | null, itemId: string) => ipcRenderer.invoke('monitor:dismiss-item', subscriptionId, itemId),
   addFavorite: (item: MercariItem) => ipcRenderer.invoke('favorites:add', item),
   addFavoriteByReference: (value: string) => ipcRenderer.invoke('favorites:add-by-reference', value),
   removeFavorite: (itemId: string) => ipcRenderer.invoke('favorites:remove', itemId),

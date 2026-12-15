@@ -1,3 +1,4 @@
+import { groupActivity, planListing, type ListingPlan } from './listing-delivery'
 import { validateMode, titleMatches, modeNames } from '../shared/search-mode'
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
@@ -39,6 +40,7 @@ export interface EngineEvents {
   progress: [Subscription]
   qqConfig: []
   newItem: [MercariItem]
+  delivery: [MercariItem, ListingPlan]
   favoriteUpdate: [FavoriteUpdate]
 }
 
@@ -71,6 +73,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   async start(): Promise<void> {
     this.stopped = false
     this.state = await this.store.load()
+    this.state.listingDeliveries ??= {}
     const retained = this.retainRecentItems(this.state.recentItems)
     if (retained.length !== this.state.recentItems.length) {
       this.state.recentItems = retained
@@ -106,10 +109,6 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     this.favoriteTimer = undefined
   }
 
-  windowsNotificationsEnabled(id: string): boolean {
-    return this.state.subscriptions.find(task => task.id === id)?.windowsNotificationsEnabled === true
-  }
-
   settings(): AppSettings {
     return structuredClone(this.state.settings)
   }
@@ -119,7 +118,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     return {
       subscriptions: structuredClone(this.state.subscriptions),
       recentItems,
-      globalRecentItems: recentItems.slice(0, MAX_GLOBAL_RECENT_ITEMS),
+      globalRecentItems: groupActivity(recentItems, MAX_GLOBAL_RECENT_ITEMS),
       favorites: structuredClone(this.state.favorites),
       logs: structuredClone(this.state.logs),
       settings: structuredClone(this.state.settings),
@@ -255,9 +254,9 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     return this.snapshot()
   }
 
-  async dismissRecentItem(subscriptionId: string, itemId: string): Promise<AppSnapshot> {
+  async dismissRecentItem(subscriptionId: string | null, itemId: string): Promise<AppSnapshot> {
     this.state.recentItems = this.state.recentItems.filter(
-      (item) => !(item.subscriptionId === subscriptionId && item.id === itemId)
+      (item) => item.id !== itemId || (subscriptionId !== null && item.subscriptionId !== subscriptionId)
     )
     await this.persistAndEmit()
     return this.snapshot()
@@ -487,9 +486,13 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
         this.state.recentItems = this.retainRecentItems(recent)
         accepted.add(item)
         if (item.discoveryType === 'offline') return
-        this.recordLog('info', `${item.discoveryType === 'new' ? '发现上新' : '旧商品更新'}：${subscription.keyword} · ${item.name}${item.updateSummary ? '（' + item.updateSummary + '）' : ''}`)
-        if (item.timing) item.timing.alertAt = Date.now()
-        this.emit('newItem', item)
+        const plan = planListing(this.state.listingDeliveries, item, this.state.settings, subscription.windowsNotificationsEnabled)
+        if (plan.announce) {
+          this.recordLog('info', `${item.discoveryType === 'new' ? '发现上新' : '旧商品更新'}：${subscription.keyword} · ${item.name}${item.updateSummary ? '（' + item.updateSummary + '）' : ''}`)
+          if (item.timing) item.timing.alertAt = Date.now()
+          this.emit('newItem', item)
+        }
+        if (plan.desktop || plan.devices.length || plan.bots.length) this.emit('delivery', item, plan)
         // Surface the card during long batches without cloning the whole feed per listing.
         if (!this.stopped) this.feedTimer ??= setTimeout(() => this.emitSnapshot(), 40)
       })
@@ -741,6 +744,14 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   }
 
   private async persistAndEmit(): Promise<void> {
+    // Keep reservations while any keyword can still see this ID in its
+    // bounded history, even after a card was dismissed from the UI.
+    const history = this.state.listingDeliveries
+    const keys = Object.keys(history)
+    if (keys.length > MAX_SEEN_IDS) {
+      const retained = new Set(Object.values(this.state.seenBySubscription).flat().map(id => 'item:' + id))
+      for (const key of keys) if (!retained.has(key)) delete history[key]
+    }
     try {
       await this.store.save(this.state)
       this.savePending = false

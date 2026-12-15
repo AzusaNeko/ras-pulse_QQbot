@@ -35,6 +35,7 @@ export interface Subscription extends SearchOptions {
 }
 
 export interface MercariItem {
+  matchedKeywords?: string[]
   id: string
   name: string
   price: number
@@ -250,7 +251,7 @@ export interface MercariPulseApi {
   reorderSubscriptions(ids: string[]): Promise<AppSnapshot>
   updateAllSubscriptions(patch: BulkSubscriptionPatch): Promise<AppSnapshot>
   removeSubscription(id: string, removeRelatedItems: boolean): Promise<AppSnapshot>
-  dismissRecentItem(subscriptionId: string, itemId: string): Promise<AppSnapshot>
+  dismissRecentItem(subscriptionId: string | null, itemId: string): Promise<AppSnapshot>
   addFavorite(item: MercariItem): Promise<AppSnapshot>
   addFavoriteByReference(value: string): Promise<AppSnapshot>
   removeFavorite(itemId: string): Promise<AppSnapshot>

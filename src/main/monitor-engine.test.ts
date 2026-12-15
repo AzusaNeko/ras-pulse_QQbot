@@ -741,8 +741,10 @@ it('overlaps image and detail requests, sharing only in-flight work between subs
     await checks
     engine.stop()
   }
-  expect(events.map(entry => entry.keyword).sort()).toEqual(['camera', '相机'])
-  expect(new Set(events.map(entry => entry.subscriptionId))).toEqual(new Set([id, second]))
+  expect(events).toHaveLength(1)
+  const matches = engine.snapshot().recentItems.filter(entry => entry.id === 'same')
+  expect(matches.map(entry => entry.keyword).sort()).toEqual(['camera', '相机'])
+  expect(new Set(matches.map(entry => entry.subscriptionId))).toEqual(new Set([id, second]))
 })
 
 it('validates the final thumbnail when the detail has a different image', async () => {
@@ -887,4 +889,67 @@ it('retains deduplication when an earlier item temporarily drops out of a switch
   await engine.checkNow(id)
   expect(events.map(entry => entry.id)).toEqual(['fresh'])
   engine.stop()
+})
+
+describe('cross-keyword activity', () => {
+  async function pair() {
+    const fixture = await watching()
+    const { engine, source } = fixture
+    const second = (await engine.add({ keyword: 'B', intervalMs: 10_000, searchMode: 'web' })).subscriptions[0].id
+    await engine.checkNow(second)
+    source.items = [{ ...item('shared'), updatedAt: 10, name: 'AB' }]
+    return { ...fixture, second }
+  }
+
+  it('merges baseline and live cards, announces immediately and keeps both filters', async () => {
+    const { engine, id, second, events } = await pair()
+    try {
+      expect(engine.snapshot().globalRecentItems).toHaveLength(1)
+      await engine.checkNow(id)
+      expect(events).toHaveLength(1)
+      await engine.checkNow(second)
+      expect(events).toHaveLength(1)
+      const s = engine.snapshot()
+      expect(s.globalRecentItems).toHaveLength(2)
+      expect(s.globalRecentItems[0].matchedKeywords?.sort()).toEqual(['B', '相机'])
+      expect(s.recentItems.filter(x => x.id === 'shared')).toHaveLength(2)
+      await engine.dismissRecentItem(id, 'shared')
+      expect(engine.snapshot().globalRecentItems[0].matchedKeywords).toEqual(['B'])
+      await engine.dismissRecentItem(null, 'original')
+      expect(engine.snapshot().recentItems.map(x => x.id)).toEqual(['shared'])
+    } finally { engine.stop() }
+  })
+
+  it('does not suppress different IDs, later edits or a genuine price restoration', async () => {
+    const { engine, source, id, second, events } = await pair()
+    try {
+      source.items.push({ ...source.items[0], id: 'other' })
+      await Promise.all([engine.checkNow(id), engine.checkNow(second)])
+      expect(events.map(x => x.id).sort()).toEqual(['other', 'shared'])
+      for (const [updatedAt, price] of [[11, 900], [12, 1000]]) {
+        source.items = [{ ...source.items[0], updatedAt, price }]
+        await Promise.all([engine.checkNow(second), engine.checkNow(id)])
+      }
+      expect(events.filter(x => x.discoveryType === 'updated').map(x => x.price)).toEqual([900, 1000])
+    } finally { engine.stop() }
+  })
+
+  it('preserves the first delivery across restart when the other keyword catches up later', async () => {
+    const { engine, source, store, id, second } = await pair()
+    await engine.checkNow(id)
+    engine.stop()
+    const resumed = new MonitorEngine(source, store)
+    await resumed.start()
+    try {
+      const notify = vi.fn()
+      resumed.on('newItem', notify)
+      const late = source.items
+      source.items = [item('original')]
+      await resumed.checkNow(second)
+      source.items = late
+      await resumed.checkNow(second)
+      expect(notify).not.toHaveBeenCalled()
+      expect(resumed.snapshot().globalRecentItems[0].matchedKeywords).toHaveLength(2)
+    } finally { resumed.stop() }
+  })
 })

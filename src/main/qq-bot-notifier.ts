@@ -1,3 +1,4 @@
+import { acceptsListing } from './listing-delivery'
 import { QQBot } from '@tencent-connect/qqbot-nodejs'
 import type { LogLevel, MercariItem, QQBotAccount, QQBotTarget, QQBotTargetType } from '../shared/types'
 import { isSupportedMercariImageUrl } from './mercari-item-url'
@@ -210,10 +211,8 @@ export class QQBotNotifier {
 
   private enabledTargets(bot: QQBotAccount, item?: MercariItem): QQBotTarget[] {
     const targets = bot.targets.filter((target) => {
-      if (!target.enabled || !target.targetId.trim() || !target.label.trim()) return false
-      if (!item) return true
-      const subscription = target.keywords.find((value) => value.keyword.toLocaleLowerCase() === item.keyword.toLocaleLowerCase())
-      return Boolean(subscription && !subscription.excludeKeywords.some((term) => item.name.toLocaleLowerCase().includes(term.toLocaleLowerCase())))
+      if (item) return acceptsListing(target, item)
+      return target.enabled && target.targetId.trim() && target.label.trim()
     })
     if (!targets.length && !item) throw new Error('请至少添加一个已绑定且启用的 QQ 推送目标')
     return targets

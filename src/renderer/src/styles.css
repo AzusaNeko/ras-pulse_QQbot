@@ -68,3 +68,6 @@ body[data-theme] .subscription-card.has-error{border-color:#e57a4f;box-shadow:in
 button.mode-label:hover{border-color:var(--theme-accent);cursor:pointer}
 .mode-editor{padding:8px 0}
 .mode-editor small{display:block;margin:5px 0;white-space:normal}
+
+.match-labels{display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0;flex:1}
+.match-label{padding:2px 6px;border-radius:5px;border:1px solid var(--theme-line);background:var(--surface-card-raised);color:var(--theme-accent);max-width:100%;overflow-wrap:anywhere;font-size:10px;line-height:1.4}

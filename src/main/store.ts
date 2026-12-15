@@ -1,9 +1,11 @@
+import type { DeliveryHistory } from './listing-delivery'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { AppSettings, BarkDevice, BarkSettings, FavoriteItem, LogEntry, MercariItem, QQBotKeyword, Subscription } from '../shared/types'
 import { buildMercariItemUrl, isMercariShopsItem, MERCARI_SHOPS_ITEM_TYPE } from './mercari-item-url'
 
 export interface PersistedState {
+  listingDeliveries: DeliveryHistory
   subscriptions: Subscription[]
   recentItems: MercariItem[]
   favorites: FavoriteItem[]
@@ -30,6 +32,7 @@ export interface StateStore {
 }
 
 export const defaultState: PersistedState = {
+  listingDeliveries: {},
   subscriptions: [],
   recentItems: [],
   favorites: [],
@@ -240,6 +243,7 @@ export class JsonStore implements StateStore {
         recentItems: (parsed.recentItems ?? []).map((item) => ({ ...normalizeStoredItem(item), isAuction: typeof item.isAuction === 'boolean' ? item.isAuction : undefined })),
         favorites: (parsed.favorites ?? []).map((item) => ({ ...normalizeStoredItem(item), isAuction: typeof item.isAuction === 'boolean' ? item.isAuction : undefined })),
         logs: normalizeLogs(parsed.logs),
+        listingDeliveries: parsed.listingDeliveries ?? {},
         seenBySubscription: parsed.seenBySubscription ?? {},
         baselineReadyBySubscription: parsed.baselineReadyBySubscription ?? {},
         observedUpdatesBySubscription: normalizeObservedUpdates(parsed.observedUpdatesBySubscription)

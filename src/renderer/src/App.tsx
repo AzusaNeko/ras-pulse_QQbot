@@ -55,7 +55,10 @@ function ItemCard({ item, favorite, onFavorite, onDelete }: { item: MercariItem;
         <img src={item.thumbnail} alt="" onLoad={() => setImageStatus('ready')} onError={() => setImageStatus('failed')} />
       </div>
       <div className="item-copy">
-        <div className="item-topline"><span className={`keyword-pill ${item.discoveryType === 'updated' ? 'updated' : item.discoveryType === 'offline' ? 'offline' : ''}`}>{item.keyword} · {item.discoveryType === 'baseline' ? '初始结果' : item.discoveryType === 'updated' ? '旧商品更新' : item.discoveryType === 'offline' ? '离线期间上新' : '上新'}</span><span className="item-times"><time title="Mercari 搜索结果使用的排序参考时间；卖家编辑旧商品时可能变新。">{times.search}</time><time>{times.original}</time>{item.timing && <time title={`请求发出 ${new Date(item.timing.requestAt).toLocaleTimeString()} · 收到响应头 ${item.timing.responseAt - item.timing.requestAt} ms · 读取正文 ${item.timing.parsedAt - item.timing.responseAt} ms${item.timing.alertAt ? ' · 校验至触发提醒 ' + (item.timing.alertAt - item.timing.parsedAt) + ' ms' : ''}`}>请求至{item.timing.alertAt ? '提醒' : '解析'} {(item.timing.alertAt ?? item.timing.parsedAt) - item.timing.requestAt} ms</time>}</span></div>
+        <div className="item-topline"><div className="match-labels">
+          {(item.matchedKeywords ?? [item.keyword]).map(keyword => <span className="match-label" key={keyword}>{keyword}</span>)}
+          <span className={`keyword-pill ${item.discoveryType === 'updated' ? 'updated' : item.discoveryType === 'offline' ? 'offline' : ''}`}>{item.discoveryType === 'baseline' ? '初始结果' : item.discoveryType === 'updated' ? '旧商品更新' : item.discoveryType === 'offline' ? '离线期间上新' : '上新'}</span>
+        </div><span className="item-times"><time title="Mercari 搜索结果使用的排序参考时间；卖家编辑旧商品时可能变新。">{times.search}</time><time>{times.original}</time>{item.timing && <time title={`请求发出 ${new Date(item.timing.requestAt).toLocaleTimeString()} · 收到响应头 ${item.timing.responseAt - item.timing.requestAt} ms · 读取正文 ${item.timing.parsedAt - item.timing.responseAt} ms${item.timing.alertAt ? ' · 校验至触发提醒 ' + (item.timing.alertAt - item.timing.parsedAt) + ' ms' : ''}`}>请求至{item.timing.alertAt ? '提醒' : '解析'} {(item.timing.alertAt ?? item.timing.parsedAt) - item.timing.requestAt} ms</time>}</span></div>
         <strong>{item.name}</strong>
         {item.discoveryType === 'updated' && <small className="item-update-summary">更新：{item.updateSummary ?? '卖家编辑了商品信息'}</small>}
         <div className="item-bottom"><div><b>{price(item.price)}</b><i className={`sale-type ${item.isAuction === true ? 'auction' : ''}`}>{item.isAuction === true ? '拍卖商品' : item.isAuction === false ? '直售商品' : '煤炉直售类'}</i>{sold && <i className="listing-status sold">已售</i>}</div><span>打开商品 ↗</span></div>
@@ -652,9 +655,11 @@ export function App(): JSX.Element {
             <div className="section-heading"><div><h2>商品动态</h2><span>首次显示选定数量，随后显示上新；图片无法加载的商品会自动隐藏</span></div></div>
             <div className="item-filters" role="tablist" aria-label="商品关键词分类"><button className={itemFilter === 'all' ? 'active' : ''} onClick={() => setItemFilter('all')}>全部 <span>{snapshot.globalRecentItems.length}</span></button>{snapshot.subscriptions.map((subscription) => <button key={subscription.id} className={itemFilter === subscription.id ? 'active' : ''} onClick={() => setItemFilter(subscription.id)}>{subscription.keyword} <span>{itemCounts.get(subscription.id) ?? 0}</span></button>)}</div>
             <div className="item-grid">
-              {filteredItems.map((item) => <ItemCard key={`${item.subscriptionId}-${item.id}`} item={item} favorite={snapshot.favorites.some((favorite) => favorite.id === item.id)} onFavorite={(value) => void action(window.mercariPulse.addFavorite(value))} onDelete={(value) => {
-                if (confirm(`确认从商品动态中删除“${value.name}”吗？`)) {
-                  void action(window.mercariPulse.dismissRecentItem(value.subscriptionId, value.id))
+              {filteredItems.map((item) => <ItemCard key={JSON.stringify([itemFilter, item.id, item.thumbnail])} item={item} favorite={snapshot.favorites.some((favorite) => favorite.id === item.id)} onFavorite={(value) => void action(window.mercariPulse.addFavorite(value))} onDelete={(value) => {
+                const all = itemFilter === 'all'
+                const scope = all ? '所有关键词' : '关键词“' + value.keyword + '”'
+                if (confirm(`确认从${scope}的动态中删除“${value.name}”吗？`)) {
+                  void action(window.mercariPulse.dismissRecentItem(all ? null : value.subscriptionId, value.id))
                 }
               }} />)}
               {!filteredItems.length && <div className="empty-state compact"><b>{itemFilter === 'all' ? '等待查询结果' : '该关键词暂无商品动态'}</b><span>添加关键词后会展示选定数量的最新商品，后续上新将发送系统通知。</span></div>}
