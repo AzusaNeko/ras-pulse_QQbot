@@ -1,6 +1,6 @@
 {
   "name": "mercari-pulse",
-  "version": "0.4.85",
+  "version": "0.4.86",
   "private": true,
   "description": "Low-latency Mercari keyword monitor desktop app",
   "main": "out/main/index.js",
@@ -23,6 +23,7 @@
     },
     "files": [
       "out/**/*",
+      "THIRD_PARTY_NOTICES.txt",
       "package.json"
     ],
     "win": {
@@ -47,6 +48,7 @@
     "electron": "^43.4.1",
     "electron-builder": "^26.15.3",
     "electron-vite": "^5.0.0",
+    "lucide-react": "0.577.0",
     "typescript": "^7.0.2",
     "vite": "^7.3.6",
     "vitest": "^4.1.11"

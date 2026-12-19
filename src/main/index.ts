@@ -5,6 +5,7 @@ import type { AppSettings, PreferencePatch, BarkTestResult, BulkSubscriptionPatc
 import { BarkSettingsManager } from './bark-settings'
 import { BarkNotifier } from './bark-notifier'
 import { MercariClient } from './mercari-client'
+import { themes } from '../shared/themes'
 import { readShopsPage, SHOPS_PARTITION } from './shops-page'
 import { MercariNetwork } from './network'
 import type { NetworkSettings } from '../shared/network'
@@ -142,17 +143,36 @@ function showImageToast(item: MercariItem, settings: AppSettings, imageUrl: stri
   const url = escapeHtml(item.url)
   const thumbnail = imageUrl ? escapeHtml(imageUrl) : ''
   const updateSummary = isUpdated ? escapeHtml(item.updateSummary ?? '卖家编辑了商品信息') : ''
-  const media = hasImage
-    ? '<div class="media" id="media">加载图片…</div>'
-    : ''
-  const loader = hasImage
-    ? `<script>const media=document.getElementById('media');const image=new Image();image.alt='商品图片';image.onload=()=>media.replaceChildren(image);image.onerror=()=>media.textContent='图片不可用';image.src='${thumbnail}';</script>`
-    : ''
+  const { accent, tint } = themes[settings.theme] ?? themes.emerald
+  const light = settings.theme === 'porcelain'
   const html = `<!doctype html><html><head><meta charset="utf-8"><style>
-    *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;font-family:"Segoe UI","Microsoft YaHei",sans-serif}
-    .toast{position:relative;width:390px;height:${height}px;display:flex;gap:13px;padding:11px;color:#eaf5ef;background:linear-gradient(135deg,#10271c,#0b1712 72%);border:1px solid #397454;border-radius:14px;box-shadow:0 14px 42px #000b;cursor:pointer}
-    .close{position:absolute;top:8px;right:8px;width:22px;height:22px;border:0;border-radius:50%;color:#b9d2c4;background:#1d3829;cursor:pointer;font-size:17px;line-height:20px}.close:hover{color:#fff;background:#365d46}.media{width:116px;height:116px;flex:none;display:grid;place-items:center;border-radius:9px;overflow:hidden;background:#193325;color:#8ba99a;font-size:11px}.media img{display:block;width:100%;height:100%;object-fit:cover}.copy{min-width:0;display:flex;flex:1;flex-direction:column;padding:2px 20px 2px 0}.tag{color:#6df0ac;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.name{margin-top:9px;line-height:1.35;font-size:13px;font-weight:600;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.update{margin-top:5px;color:#ffd27d;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bottom{display:flex;align-items:end;justify-content:space-between;gap:8px;margin-top:auto}.price{color:#7df4b5;font-family:monospace;font-size:15px}.hint{color:#749085;font-size:10px}
-  </style></head><body><div class="toast" onclick="window.open('${url}','_blank')">${media}<div class="copy"><div class="tag">${title}</div><div class="name">${name}</div>${updateSummary ? `<div class="update">更新：${updateSummary}</div>` : ''}<div class="bottom"><b class="price">${priceText}</b><span class="hint">点击打开商品 ↗</span></div></div><button class="close" title="关闭通知" aria-label="关闭通知" onclick="event.stopPropagation();window.close()">×</button></div>${loader}</body></html>`
+    *{box-sizing:border-box}
+    body{margin:0;font:13px "Segoe UI","Microsoft YaHei UI",sans-serif;color:${light ? '#1c2432' : '#f1f5f7'}}
+    .toast{height:${height}px;display:flex;align-items:center;gap:14px;padding:15px;background:${light ? '#fff' : tint};border:1px solid ${accent}66;border-radius:16px;cursor:pointer}
+    .media{width:108px;height:108px;object-fit:cover;border-radius:11px}
+    .copy{min-width:0;flex:1}
+    .tag,.update{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .tag,.price{color:${accent};font-weight:600}
+    .tag{padding-right:20px}
+    .name{font-size:14px;font-weight:600;line-height:1.4;margin:7px 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+    .update{color:${light ? '#a35c0d' : '#ffc070'};margin-bottom:5px}
+    .bottom{display:flex;align-items:center;justify-content:space-between}
+    .price{font-size:17px}
+    .hint{opacity:.75;font-size:12px}
+    button{position:absolute;top:10px;right:10px;background:transparent;border:none;border-radius:50%;width:25px;height:25px;color:inherit;cursor:pointer;font-size:18px}
+    button:hover{background:#81909c30}
+  </style></head><body>
+    <div class="toast" data-target="${url}" onclick="window.open(this.dataset.target,'_blank')">
+      ${hasImage ? `<img class="media" src="${thumbnail}" alt="商品图片" onerror="this.hidden=true">` : ''}
+      <div class="copy">
+        <div class="tag">${title}</div>
+        <div class="name">${name}</div>
+        ${updateSummary ? `<div class="update">${updateSummary}</div>` : ''}
+        <div class="bottom"><b class="price">${priceText}</b><span class="hint">打开商品 ↗</span></div>
+      </div>
+    </div>
+    <button aria-label="关闭通知" onclick="window.close()">×</button>
+  </body></html>`
   toast.webContents.setWindowOpenHandler(({ url: target }) => {
     try {
       const parsed = new URL(target)
