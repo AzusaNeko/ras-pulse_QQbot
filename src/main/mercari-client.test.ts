@@ -162,7 +162,7 @@ describe('Mercari client', () => {
   })
 
   it('reads Shops product availability from its product page', async () => {
-    const fetchMock = vi.fn(async () => new Response('<script type="application/ld+json">{"offers":{"availability":"https://schema.org/OutOfStock"}}</script>', { status: 200 }))
+    const fetchMock = vi.fn(async () => new Response('<script type="application/ld+json">{"@type":"Product","offers":{"availability":"https://schema.org/OutOfStock"}}</script>', { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
 
     const result = await new MercariClient().getItem(shopsItem)
@@ -193,4 +193,39 @@ it.each(['normal','web','category'] as const)('uses one on-sale request in %s mo
     expect(body).not.toHaveProperty('defaultDatasets')
   } else expect(body.config).toBeUndefined()
   expect(result[0].timing?.responseAt).toBeGreaterThanOrEqual(result[0].timing!.requestAt)
+})
+
+it('reads only the requested Shops offer even if a recommendation precedes it', async () => {
+  const graph = [
+    { '@type': 'Product', name: 'another product', offers: { url: 'https://jp.mercari.com/shops/product/other', availability: 'https://schema.org/OutOfStock', price: 1 } },
+    { '@type': 'Product', name: '駿河屋商品', offers: { url: shopsItem.url, availability: 'https://schema.org/InStock', price: 3000 } }
+  ]
+  const html = '<script type="application/ld+json">' + JSON.stringify({ '@graph': graph }) + '</script>'
+  const client = new MercariClient(async () => new Response(html))
+  expect(await client.getItem(shopsItem)).toMatchObject({ name: '駿河屋商品', status: 'ITEM_STATUS_ON_SALE', price: 3000 })
+})
+
+it('uses rendered shop metadata and distinguishes a temporary stockout from a sale', async () => {
+  const scripts = [JSON.stringify({ '@graph': [{ '@type': 'Product', name: '駿河屋商品',
+    offers: { url: shopsItem.url, price: 3400, availability: 'https://schema.org/OutOfStock' } }] })]
+  const client = new MercariClient(async () => new Response('loading'), 5000,
+    async () => ({ scripts, stockLabel: '在庫切れ' }))
+  expect(await client.getItem(shopsItem)).toMatchObject({ status: 'ITEM_STATUS_OUT_OF_STOCK', price: 3400 })
+  const sold = new MercariClient(async () => new Response('loading'), 5000,
+    async () => ({ scripts, stockLabel: '売り切れ' }))
+  expect(await sold.getItem(shopsItem)).toMatchObject({ status: 'ITEM_STATUS_SOLD_OUT' })
+})
+
+it('does not permanently mark an ambiguous stockout, missing page or recommendation as sold', async () => {
+  const offer = { url: shopsItem.url, availability: 'https://schema.org/OutOfStock', price: 3400 }
+  const script = JSON.stringify({ '@type': 'Product', name: 'sample', offers: offer })
+  const client = new MercariClient(fetch, 1000, async () => ({ scripts: [script] }))
+  await expect(client.getItem(shopsItem)).rejects.toThrow('库存')
+  for (const response of [
+    new Response('', { status: 404 }),
+    new Response('<script type="application/ld+json">' + script.replace(shopsItem.url, shopsItem.url + 'other') + '</script>'),
+    new Response('<script type="application/ld+json">{"offers":{"availability":"https://schema.org/OutOfStock"}}</script>')
+  ]) {
+    await expect(new MercariClient(async () => response).getItem(shopsItem)).rejects.toThrow()
+  }
 })

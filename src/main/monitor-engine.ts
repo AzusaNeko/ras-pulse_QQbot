@@ -1,12 +1,13 @@
 import { validateMode, titleMatches, modeNames } from '../shared/search-mode'
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
-import { preferenceKeys, type PreferencePatch, type QQBotAccount } from '../shared/types'
+import { preferenceKeys, type PreferencePatch, type QQBotAccount, type QQBotTarget, type QQBotKeyword } from '../shared/types'
 import type { AppSnapshot, AppSettings, BulkSubscriptionPatch, FavoriteUpdate, LogLevel, MercariItem, NewSubscription, Subscription } from '../shared/types'
 import { matchesExcludeKeyword } from './exclude-keywords'
 import type { ItemDetailSource, ItemSource } from './mercari-client'
 import { isMercariAccessBlocked, ListingValidator } from './listing-validator'
-import { isSoldMercariStatus } from '../shared/mercari-status'
+import { isSoldMercariStatus, MERCARI_SHOPS_ITEM_TYPE, OUT_OF_STOCK } from '../shared/mercari-status'
+import { isMercariShopsItem } from './mercari-item-url'
 import type { ObservedListing, PersistedState, StateStore } from './store'
 import { countSpeedSlots, speedTier, ULTRA_FAST_INTERVAL_MS as MIN_INTERVAL_MS } from '../shared/intervals'
 
@@ -50,6 +51,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   private readonly pendingOffline = new Map<string, Set<string>>()
   private stopped = false
   private savePending = false
+  private configWrite?: Promise<void>
   private readonly baselineRetryAt = new Map<string, number>()
   /** Existing tasks silently absorb search results from the time the app was offline. */
   private readonly startupResyncPending = new Set<string>()
@@ -121,6 +123,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
       recentItems,
       globalRecentItems: recentItems.slice(0, MAX_GLOBAL_RECENT_ITEMS),
       favorites: structuredClone(this.state.favorites),
+      favoritesCooldownUntil: this.state.favoritesCooldownUntil,
       logs: structuredClone(this.state.logs),
       settings: structuredClone(this.state.settings),
       initialSyncingSubscriptionIds: this.state.subscriptions.filter((subscription) => !this.state.baselineReadyBySubscription[subscription.id]).map((subscription) => subscription.id),
@@ -128,7 +131,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     }
   }
 
-  async add(input: NewSubscription): Promise<AppSnapshot> {
+  private makeSubscription(input: NewSubscription): Subscription {
     const mode = validateMode(input)
     const wholeCategory = !!mode.categoryId && !input.keyword.trim()
     const keyword = wholeCategory ? '分类 #' + mode.categoryId : input.keyword.trim()
@@ -138,7 +141,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     }
     const intervalMs = Math.max(MIN_INTERVAL_MS, input.intervalMs ?? this.state.settings.defaultIntervalMs)
     this.ensureSpeedSlot(intervalMs, undefined, true)
-    const subscription: Subscription = {
+    return {
       id: randomUUID(),
       ...mode, wholeCategory,
       keyword,
@@ -154,14 +157,20 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
       status: 'watching',
       consecutiveErrors: 0
     }
+  }
+
+  async add(input: NewSubscription): Promise<AppSnapshot> {
+    while (this.configWrite) await this.configWrite
+    const subscription = this.makeSubscription(input)
     this.state.subscriptions.unshift(subscription)
-    this.recordLog('info', `已添加关键词监控：${keyword}（每 ${intervalMs} ms）。`)
+    this.recordLog('info', `已添加关键词监控：${subscription.keyword}（每 ${subscription.intervalMs} ms）。`)
     await this.persistAndEmit()
     this.schedule(subscription.id, 20)
     return this.snapshot()
   }
 
   async update(id: string, patch: Partial<Subscription>): Promise<AppSnapshot> {
+    while (this.configWrite) await this.configWrite
     const subscription = this.requireSubscription(id)
     const intervalMs = Math.max(MIN_INTERVAL_MS, patch.intervalMs ?? subscription.intervalMs)
     this.ensureSpeedSlot(intervalMs, id, patch.enabled ?? subscription.enabled)
@@ -176,6 +185,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
       this.baselineEmptyAttempts.delete(id)
       this.baselineRetryAt.delete(id)
       this.state.baselineReadyBySubscription[id] = false
+      delete this.state.pendingBaselineImages[id]
       // Keep seen IDs across modes even when the first page temporarily omits them.
       this.recordLog('info', subscription.keyword + ' 切换至' + modeNames[mode.searchMode] + '，重新同步初始结果')
     }
@@ -243,6 +253,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     }
     delete this.state.seenBySubscription[id]
     delete this.state.baselineReadyBySubscription[id]
+    delete this.state.pendingBaselineImages[id]
     delete this.state.observedUpdatesBySubscription[id]
     this.baselineRetryAt.delete(id)
     this.baselineEmptyAttempts.delete(id)
@@ -267,7 +278,8 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     if (this.state.favorites.some((favorite) => favorite.id === item.id)) return this.snapshot()
     this.state.favorites.unshift({
       id: item.id, name: item.name, price: item.price, thumbnail: item.thumbnail, url: item.url,
-      status: item.status, itemType: item.itemType, isAuction: item.isAuction, addedAt: Date.now(), lastCheckedAt: Date.now()
+      status: item.status, itemType: isMercariShopsItem(item) ? MERCARI_SHOPS_ITEM_TYPE : item.itemType,
+      isAuction: item.isAuction, addedAt: Date.now()
     })
     this.recordLog('info', `已收藏商品：${item.name}。`)
     await this.persistAndEmit()
@@ -291,20 +303,30 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   }
 
   async saveQQBot(bot: QQBotAccount): Promise<void> {
-    const previous = this.state.settings.qqBots
-    const accounts = [...previous]
+    while (this.configWrite) await this.configWrite
+    const accounts = [...this.state.settings.qqBots]
     const index = accounts.findIndex(entry => entry.id === bot.id)
     if (index < 0) accounts.push(bot)
     else accounts[index] = bot
-    try {
-      await this.updateSettings({ qqBots: accounts })
-    } catch (error) {
-      if (this.state.settings.qqBots === accounts) this.state.settings.qqBots = previous
-      throw error
-    }
+    await this.updateSettings({ qqBots: accounts })
+  }
+
+  async subscribeQQ(target: QQBotTarget, entry: QQBotKeyword): Promise<boolean> {
+    while (this.configWrite) await this.configWrite
+    const qqBots = structuredClone(this.state.settings.qqBots)
+    const recipient = qqBots.find(bot => bot.id === target.botId)?.targets.find(row => row.id === target.id)
+    if (!recipient?.label.trim()) throw new Error('QQ 订阅目标不存在或尚未绑定')
+    const matches = (row: { keyword: string }) => row.keyword.toLowerCase() === entry.keyword.toLowerCase()
+    const subscribed = recipient.keywords.some(matches)
+    const task = this.state.subscriptions.some(matches) ? undefined : this.makeSubscription({ keyword: entry.keyword })
+    if (!task && subscribed) return false
+    if (!subscribed) recipient.keywords.push(entry)
+    await this.commitSettings({ qqBots }, task)
+    return true
   }
 
   async updateSettings(patch: Partial<AppSettings>): Promise<AppSnapshot> {
+    while (this.configWrite) await this.configWrite
     const maxUltraFastSubscriptions = patch.maxUltraFastSubscriptions === undefined
       ? this.state.settings.maxUltraFastSubscriptions
       : clampSpeedQuota(patch.maxUltraFastSubscriptions)
@@ -314,10 +336,26 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     const { ultra: runningUltraFast, fast: runningFast } = countSpeedSlots(this.state.subscriptions)
     if (runningUltraFast > maxUltraFastSubscriptions) throw new Error(`当前有 ${runningUltraFast} 个关键词使用 0.1 秒极速模式，请先调整任务后再降低配额。`)
     if (runningFast > maxFastSubscriptions) throw new Error(`当前有 ${runningFast} 个关键词使用 0.5 秒快速模式，请先调整任务后再降低配额。`)
-    this.state.settings = { ...this.state.settings, ...patch, maxUltraFastSubscriptions, maxFastSubscriptions }
-    await this.persistAndEmit()
-    if (patch.qqBots) this.emit('qqConfig')
+    await this.commitSettings({ ...patch, maxUltraFastSubscriptions, maxFastSubscriptions })
     return this.snapshot()
+  }
+
+  /** Publish new channel settings (and any new QQ task) only after a single durable write.
+   * Concurrent polling can continue but must not persist a stale settings snapshot. */
+  private async commitSettings(patch: Partial<AppSettings>, task?: Subscription): Promise<void> {
+    const settings = { ...this.state.settings, ...patch }
+    const subscriptions = task ? [task, ...this.state.subscriptions] : this.state.subscriptions
+    const write = this.store.save({ ...this.state, settings, subscriptions }).then(() => {
+      this.state.settings = settings
+      if (task) {
+        this.state.subscriptions.unshift(task)
+        this.schedule(task.id, 20)
+      }
+    })
+    this.configWrite = write.catch(() => undefined).finally(() => { this.configWrite = undefined })
+    await write
+    this.emitSnapshot()
+    if (patch.qqBots) this.emit('qqConfig')
   }
 
   async checkNow(id: string): Promise<void> {
@@ -332,6 +370,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     this.startupResyncPending.delete(id)
     this.pendingOffline.delete(id)
     this.state.baselineReadyBySubscription[id] = false
+    delete this.state.pendingBaselineImages[id]
     this.baselineEmptyAttempts.delete(id)
     this.baselineRetryAt.delete(id)
     this.recordLog('info', `开始追加同步初始结果：${subscription.keyword}。`)
@@ -411,10 +450,11 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
       subscription.cooldownUntil = undefined
 
       if (!prior || !this.state.baselineReadyBySubscription[id]) {
-        // Baseline entries never generate live alerts, even when images retry.
+        // Once a nonempty result arrives the initial IDs are fixed. Display retries
+        // must not absorb products that first appear in subsequent polls.
         // A populated category page can legitimately have no local title matches.
         // Do not absorb the first future match into a delayed baseline.
-        if (subscription.searchMode === 'category' && page.length && !items.length) {
+        if (subscription.searchMode === 'category' && page.length && !items.some(item => !isSoldMercariStatus(item.status))) {
           this.state.baselineReadyBySubscription[id] = true
           this.baselineEmptyAttempts.delete(id)
           this.baselineRetryAt.delete(id)
@@ -436,12 +476,16 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
         this.pendingOffline.set(id, offline)
       }
       const previous = this.state.observedUpdatesBySubscription[id] ?? {}
+      const pendingImages = new Set(this.state.pendingBaselineImages[id])
+      const retryImages = manual || Date.now() >= (this.baselineRetryAt.get(id) ?? 0)
       const candidates: MercariItem[] = []
       for (const item of items) {
         const old = previous[item.id]
         if (seen.has(item.id)) {
           if (!startup && subscription.monitorUpdates && old && item.updatedAt != null && item.updatedAt > old.updatedAt) {
             candidates.push({ ...item, discoveryType: 'updated' })
+          } else if (pendingImages.has(item.id) && retryImages) {
+            candidates.push({ ...item, discoveryType: 'baseline' })
           }
         } else if (offline.has(item.id)) {
           candidates.push({ ...item, discoveryType: 'offline' })
@@ -457,7 +501,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
       // Heartbeats are transient. Do not rewrite the complete JSON file,
       // clone the feed or rebuild 500 snapshots on an unchanged search.
       if (!startup && !candidates.length && items.every((item, index) =>
-        prior[index] === item.id && (item.updatedAt == null || previous[item.id]?.updatedAt === item.updatedAt)
+        prior[index] === item.id && (item.updatedAt == null || previous[item.id]?.updatedAt >= item.updatedAt)
       )) {
         dirty = recovering
         return
@@ -472,9 +516,13 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
         }
         seen.add(item.id)
         offline.delete(item.id)
+        pendingImages.delete(item.id)
         this.state.seenBySubscription[id] = [item.id, ...this.state.seenBySubscription[id].filter(key => key !== item.id)].slice(0, MAX_SEEN_IDS)
         const observed = this.toObservedListing(item)
         if (observed) (this.state.observedUpdatesBySubscription[id] ??= {})[item.id] = observed
+        // A sale between the search and detail lookup consumes the ID, but
+        // only an edit of a known listing can legitimately announce a sale.
+        if (isSoldMercariStatus(item.status) && !(item.discoveryType === 'updated' && prior.includes(item.id))) return
         const recent = this.state.recentItems.filter(old => old.subscriptionId !== id || old.id !== item.id)
         const rank = ranks.get(item.id)!
         let position = 0
@@ -486,7 +534,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
         recent.splice(position, 0, item)
         this.state.recentItems = this.retainRecentItems(recent)
         accepted.add(item)
-        if (item.discoveryType === 'offline') return
+        if (item.discoveryType === 'offline' || item.discoveryType === 'baseline') return
         this.recordLog('info', `${item.discoveryType === 'new' ? '发现上新' : '旧商品更新'}：${subscription.keyword} · ${item.name}${item.updateSummary ? '（' + item.updateSummary + '）' : ''}`)
         if (item.timing) item.timing.alertAt = Date.now()
         this.emit('newItem', item)
@@ -501,6 +549,16 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
       if (!offline.size) this.pendingOffline.delete(id)
       const nextSeen = [...new Set([...items.filter(item => seen.has(item.id)).map(item => item.id), ...seen])].slice(0, MAX_SEEN_IDS)
       this.state.seenBySubscription[id] = nextSeen
+      if (this.state.pendingBaselineImages[id]) {
+        const remaining = nextSeen.filter(key => pendingImages.has(key))
+        if (remaining.length) {
+          this.state.pendingBaselineImages[id] = remaining
+          if (retryImages) this.baselineRetryAt.set(id, Date.now() + BASELINE_RETRY_DELAY_MS)
+        } else {
+          delete this.state.pendingBaselineImages[id]
+          this.baselineRetryAt.delete(id)
+        }
+      }
       this.recordObservedUpdates(id, [...items.filter(item => !ranks.has(item.id)), ...accepted], nextSeen)
     } catch (error) {
       if (signal.aborted) return
@@ -550,42 +608,68 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     }
   }
 
-  private async checkFavorites(): Promise<void> {
+  async lookupFavorite(item: MercariItem): Promise<MercariItem | undefined> {
     const details = this.source as ItemSource & Partial<ItemDetailSource>
-    if (!details.getItem || this.favoritesRunning || !this.state.favorites.length) return
+    if ((this.state.favoritesCooldownUntil ?? 0) > Date.now()) throw new Error('收藏检查冷却中，请稍后再试')
+    if (!details.getItem) return
+    try {
+      return await details.getItem(item)
+    } catch (error) {
+      if (!isMercariAccessBlocked(error instanceof Error ? error.message : String(error))) throw error
+      this.state.favoritesCooldownUntil = Date.now() + ACCESS_BLOCK_COOLDOWN_MS
+      const message = 'Mercari 暂时限制访问，收藏检查暂停 15 分钟'
+      this.recordLog('warn', message)
+      await this.persistAndEmit()
+      throw new Error(message)
+    }
+  }
+
+  private async checkFavorites(): Promise<void> {
+    if (this.favoritesRunning || !this.state.favorites.length || (this.state.favoritesCooldownUntil ?? 0) > Date.now()) return
+    this.state.favoritesCooldownUntil = undefined
     this.favoritesRunning = true
     try {
       for (const favorite of this.state.favorites) {
+        if (this.stopped || (this.state.favoritesCooldownUntil ?? 0) > Date.now()) break
         // A sold listing is terminal. Keeping its final state is useful to the
         // user, but polling it forever wastes requests and can add needless load.
-        if (isSoldMercariStatus(favorite.status)) continue
+        const shops = isMercariShopsItem(favorite)
+        const wasSold = isSoldMercariStatus(favorite.status)
+        if (wasSold && (!shops || favorite.shopsStatusVerified)) continue
         const original: MercariItem = { ...favorite, detectedAt: Date.now(), subscriptionId: 'favorite', keyword: '收藏' }
         try {
-          const latest = await details.getItem(original)
+          const latest = await this.lookupFavorite(original)
           if (!this.state.favorites.includes(favorite) || this.stopped) continue
           favorite.lastCheckedAt = Date.now()
-          if (!latest) continue
+          if (!latest) throw new Error('暂时无法读取商品详情，将自动重试')
           const priceChanged = latest.price !== favorite.price
           const previousPrice = favorite.price
           const sold = latest.status !== favorite.status && isSoldMercariStatus(latest.status)
+          const stockChange = !shops || wasSold || sold || latest.status === favorite.status ? undefined
+            : latest.status === OUT_OF_STOCK ? 'outOfStock'
+              : favorite.status === OUT_OF_STOCK ? 'restocked' : undefined
+          if (shops) favorite.shopsStatusVerified = true
           favorite.name = latest.name
           favorite.price = latest.price
           favorite.thumbnail = latest.thumbnail
           favorite.status = latest.status
           favorite.isAuction = latest.isAuction
           favorite.error = undefined
-          if (priceChanged || sold) {
+          if (priceChanged || sold || stockChange) {
             if (priceChanged) favorite.previousPrice = previousPrice
             favorite.lastChangedAt = Date.now()
-            this.recordLog('info', `收藏商品状态变化：${favorite.name}${sold ? ' · 已售出' : ''}${priceChanged ? ` · 价格 ¥${previousPrice.toLocaleString('ja-JP')} → ¥${favorite.price.toLocaleString('ja-JP')}` : ''}`)
-            this.emit('favoriteUpdate', { favorite: structuredClone(favorite), priceChanged, sold })
+            const change = sold ? ' · 已售出' : stockChange === 'outOfStock' ? ' · 暂时缺货' : stockChange === 'restocked' ? ' · 恢复在售' : ''
+            this.recordLog('info', `收藏商品状态变化：${favorite.name}${change}${priceChanged ? ` · 价格 ¥${previousPrice.toLocaleString('ja-JP')} → ¥${favorite.price.toLocaleString('ja-JP')}` : ''}`)
+            this.emit('favoriteUpdate', { favorite: structuredClone(favorite), priceChanged, sold, stockChange })
           }
         } catch (error) {
           favorite.lastCheckedAt = Date.now()
           favorite.error = error instanceof Error ? error.message : String(error)
         }
       }
-      await this.persistAndEmit()
+      if (!this.stopped) await this.persistAndEmit()
+    } catch (error) {
+      console.error('收藏状态保存失败', error)
     } finally { this.favoritesRunning = false }
   }
 
@@ -672,11 +756,6 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
       .filter((item) => !isSoldMercariStatus(item.status))
       .map((item) => ({ ...item, discoveryType: 'baseline' as const }))
     if (signal.aborted) return
-    if (!baselineItems.length) {
-      this.baselineRetryAt.set(id, Date.now() + BASELINE_RETRY_DELAY_MS)
-      this.recordLog('info', `初始同步等待重试：${subscription.keyword} 的商品图片暂不可用。`)
-      return
-    }
     const existingIds = new Set(this.state.recentItems.filter((item) => item.subscriptionId === subscription.id).map((item) => item.id))
     const appendedItems = baselineItems.filter((item) => !existingIds.has(item.id))
     this.state.recentItems = this.retainRecentItems([
@@ -686,6 +765,11 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     this.state.baselineReadyBySubscription[id] = true
     this.baselineEmptyAttempts.delete(id)
     this.baselineRetryAt.delete(id)
+    const pending = candidates.filter(item => !existingIds.has(item.id) && !baselineItems.some(row => row.id === item.id))
+    if (pending.length) {
+      this.state.pendingBaselineImages[id] = pending.map(item => item.id)
+      this.baselineRetryAt.set(id, Date.now() + BASELINE_RETRY_DELAY_MS)
+    }
     this.recordLog('info', `已建立首次基线：${subscription.keyword}，搜索返回 ${items.length} 条，新增 ${appendedItems.length} 条初始商品。`)
   }
 
@@ -693,13 +777,14 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     const previous = this.state.observedUpdatesBySubscription[subscriptionId] ?? {}
     const returned = new Map(items.map((item) => [item.id, this.toObservedListing(item)]))
     this.state.observedUpdatesBySubscription[subscriptionId] = Object.fromEntries(seenIds.flatMap((id) => {
-      const observed = returned.get(id) ?? previous[id]
+      const incoming = returned.get(id)
+      const observed = incoming && (!previous[id] || incoming.updatedAt >= previous[id].updatedAt) ? incoming : previous[id]
       return observed == null ? [] : [[id, observed]]
     }))
   }
 
   private toObservedListing(item: MercariItem): ObservedListing | undefined {
-    if (item.updatedAt == null) return undefined
+    if (item.updatedAt == null || !Number.isFinite(item.updatedAt)) return undefined
     return {
       updatedAt: item.updatedAt,
       name: item.name,
@@ -741,6 +826,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   }
 
   private async persistAndEmit(): Promise<void> {
+    while (this.configWrite) await this.configWrite
     try {
       await this.store.save(this.state)
       this.savePending = false

@@ -1,8 +1,10 @@
+import { MERCARI_SHOPS_ITEM_TYPE } from '../shared/mercari-status'
+
 const MERCARI_ORIGIN = 'https://jp.mercari.com'
 const MERCARI_IMAGE_HOST = 'static.mercdn.net'
 const MERCARI_SHOPS_IMAGE_HOST = 'assets.mercari-shops-static.com'
 
-export const MERCARI_SHOPS_ITEM_TYPE = 'ITEM_TYPE_BEYOND'
+export { MERCARI_SHOPS_ITEM_TYPE }
 
 interface MercariItemSource {
   id: string

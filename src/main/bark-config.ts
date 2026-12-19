@@ -77,9 +77,9 @@ export async function exposeBarkConfig(
 ): Promise<BarkConfig> {
   return {
     ...settings,
-    devices: await Promise.all(settings.devices.map(async (device) => ({
+    devices: await Promise.all(settings.devices.map(async ({ keyId, ...device }) => ({
       ...device,
-      keyConfigured: await hasKey(device.id)
+      keyConfigured: await hasKey(keyId ?? device.id)
     })))
   }
 }

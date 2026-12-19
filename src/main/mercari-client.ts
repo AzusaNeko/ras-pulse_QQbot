@@ -1,4 +1,5 @@
 import { validateMode } from '../shared/search-mode'
+import { OUT_OF_STOCK } from '../shared/mercari-status'
 import { generateKeyPairSync, randomUUID, sign } from 'node:crypto'
 import type { MercariItem, Subscription } from '../shared/types'
 import { toMercariExcludeKeyword } from './exclude-keywords'
@@ -8,6 +9,11 @@ const SEARCH_URL = 'https://api.mercari.jp/v2/entities:search'
 const REQUEST_TIMEOUT_MS = 8_000
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
+export interface ShopsPage {
+  scripts: string[]
+  stockLabel?: string
+}
+export type ShopsPageReader = (url: string, signal: AbortSignal) => Promise<ShopsPage>
 
 interface ApiItem {
   id?: string
@@ -28,32 +34,47 @@ interface SearchResponse {
   items?: ApiItem[]
 }
 
-interface JsonLdProduct {
-  '@type'?: string | string[]
-  name?: string
-  image?: string | string[]
-  offers?: { price?: number | string } | Array<{ price?: number | string }>
+interface ShopsOffer {
+  url?: string
+  price?: number | string
+  availability?: string
 }
 
-function findProductJsonLd(page: string): JsonLdProduct | undefined {
-  const candidates: unknown[] = []
-  for (const match of page.matchAll(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
-    try { candidates.push(JSON.parse(match[1])) } catch { /* Ignore unrelated malformed JSON-LD. */ }
-  }
-  const visit = (value: unknown): JsonLdProduct | undefined => {
-    if (Array.isArray(value)) {
-      for (const entry of value) { const product = visit(entry); if (product) return product }
-      return undefined
-    }
-    if (!value || typeof value !== 'object') return undefined
-    const candidate = value as JsonLdProduct & { '@graph'?: unknown[] }
-    const types = Array.isArray(candidate['@type']) ? candidate['@type'] : [candidate['@type']]
-    if (types.some((type) => type?.toLowerCase() === 'product') && candidate.name) return candidate
-    return candidate['@graph'] ? visit(candidate['@graph']) : undefined
-  }
-  for (const candidate of candidates) { const product = visit(candidate); if (product) return product }
-  return undefined
+interface JsonLdProduct {
+  '@type'?: string | string[]
+  url?: string
+  name?: string
+  image?: string | string[]
+  offers?: ShopsOffer | ShopsOffer[]
 }
+
+/** Keep identity, price and availability on the same Product/Offer pair. */
+function findShopsOffer(scripts: string[], url: string) {
+  const matches: { product: JsonLdProduct; offer: ShopsOffer; identified: boolean }[] = []
+  let productCount = 0
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) return value.forEach(visit)
+    if (!value || typeof value !== 'object') return
+    const product = value as JsonLdProduct & { '@graph'?: unknown[] }
+    if (product['@graph']) visit(product['@graph'])
+    const types = [product['@type']].flat()
+    if (!types.some(type => typeof type === 'string' && type.toLowerCase() === 'product')) return
+    productCount++
+    for (const offer of [product.offers].flat()) {
+      if (!offer || typeof offer !== 'object') continue
+      const urls = [product.url, offer.url].filter((v): v is string => typeof v === 'string')
+      if (urls.some(v => v.split(/[?#]/)[0].replace(/\/$/, '') !== url)) continue
+      matches.push({ product, offer, identified: urls.length > 0 })
+    }
+  }
+  for (const script of scripts) {
+    try { visit(JSON.parse(script)) } catch { /* Ignore malformed metadata. */ }
+  }
+  const identified = matches.filter(row => row.identified)
+  if (identified.length === 1) return identified[0]
+  if (productCount === 1 && matches.length === 1) return matches[0]
+}
+
 
 export interface ItemSource {
   search(subscription: Subscription, options?: ItemSearchOptions): Promise<MercariItem[]>
@@ -129,7 +150,8 @@ export function parseSearchResponse(
 export class MercariClient implements ItemSource {
   constructor(
     private readonly fetcher: FetchLike = globalThis.fetch,
-    private readonly timeoutMs = REQUEST_TIMEOUT_MS
+    private readonly timeoutMs = REQUEST_TIMEOUT_MS,
+    private readonly readShopsPage?: ShopsPageReader
   ) {}
 
   async search(subscription: Subscription, options: ItemSearchOptions = {}): Promise<MercariItem[]> {
@@ -277,38 +299,42 @@ export class MercariClient implements ItemSource {
     }
   }
 
+  private async staticShopsPage(url: string, signal: AbortSignal): Promise<ShopsPage> {
+    const response = await this.fetcher(url, {
+      signal, headers: { accept: 'text/html,application/xhtml+xml', 'user-agent': 'python-mercari' }
+    })
+    if (!response.ok) throw new Error(`Mercari Shops page ${response.status}`)
+    const html = await response.text()
+    return { scripts: Array.from(html.matchAll(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi), m => m[1]) }
+  }
+
   /** Shops listings do not support the ordinary item-detail endpoint. */
   private async getShopsItem(item: MercariItem): Promise<MercariItem | undefined> {
     const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), this.timeoutMs)
+    const timeout = setTimeout(() => controller.abort(), this.readShopsPage ? 2 * this.timeoutMs : this.timeoutMs)
     try {
-      const response = await this.fetcher(item.url, {
-        signal: controller.signal,
-        headers: { accept: 'text/html,application/xhtml+xml', 'user-agent': 'python-mercari' }
-      })
-      if (response.status === 404) return { ...item, status: 'ITEM_STATUS_SOLD_OUT', detectedAt: Date.now() }
-      if (!response.ok) throw new Error(`Mercari Shops page ${response.status}`)
-      const page = await response.text()
-      // Mercari Shops exposes Product JSON-LD availability on the item page.
-      // Only change state when the listing's own availability is explicit; a
-      // missing or changed page marker must not incorrectly mark it as sold.
-      const normalizedPage = page.replaceAll('\\/', '/').replaceAll('\\"', '"')
-      const availability = normalizedPage.match(/"availability"\s*:\s*"https?:\/\/schema\.org\/([^"\\]+)/i)?.[1]
-      const status = availability?.toLowerCase() === 'outofstock'
-        ? 'ITEM_STATUS_SOLD_OUT'
-        : availability?.toLowerCase() === 'instock'
-          ? 'ITEM_STATUS_ON_SALE'
-          : item.status
-      const product = findProductJsonLd(normalizedPage)
-      const offer = Array.isArray(product?.offers) ? product.offers[0] : product?.offers
-      const parsedPrice = Number(offer?.price)
-      const image = Array.isArray(product?.image) ? product.image[0] : product?.image
-      if (!item.name && (!product?.name || !Number.isFinite(parsedPrice))) return undefined
+      const url = buildMercariItemUrl(item)
+      const { scripts, stockLabel } = this.readShopsPage
+        ? await this.readShopsPage(url, controller.signal) : await this.staticShopsPage(url, controller.signal)
+      const match = findShopsOffer(scripts, url)
+      if (!match || (this.readShopsPage && !match.identified)) throw new Error('无法确认当前店铺商品，稍后重试')
+      const { product, offer } = match
+      const availability = offer.availability?.replace(/^https?:\/\/schema\.org\//i, '').toLowerCase()
+      if (!['instock', 'outofstock', 'soldout'].includes(availability ?? '') ||
+          (availability === 'outofstock' && this.readShopsPage && !stockLabel) ||
+          (availability === 'instock' && stockLabel)) {
+        throw new Error('店铺库存暂时未知，稍后重试')
+      }
+      const status = availability === 'instock' ? 'ITEM_STATUS_ON_SALE'
+        : availability === 'outofstock' && stockLabel === '在庫切れ' ? OUT_OF_STOCK : 'ITEM_STATUS_SOLD_OUT'
+      const parsedPrice = Number(offer.price)
+      const image = Array.isArray(product.image) ? product.image[0] : product.image
+      if (!item.name && (!product.name || !Number.isFinite(parsedPrice))) return undefined
       return {
         ...item,
-        name: product?.name ?? item.name,
+        name: product.name ?? item.name,
         price: Number.isFinite(parsedPrice) ? parsedPrice : item.price,
-        thumbnail: image ?? item.thumbnail,
+        thumbnail: isSupportedMercariImageUrl(image) ? image : item.thumbnail,
         status,
         detectedAt: Date.now()
       }

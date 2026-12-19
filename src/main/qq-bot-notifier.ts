@@ -1,7 +1,7 @@
 import { QQBot } from '@tencent-connect/qqbot-nodejs'
 import type { LogLevel, MercariItem, QQBotAccount, QQBotTarget, QQBotTargetType } from '../shared/types'
 import { isSupportedMercariImageUrl } from './mercari-item-url'
-import { SecretStore } from './secret-store'
+import type { SecretStore } from './secret-store'
 
 export interface QQDeliveryResult {
   delivered: number
@@ -14,9 +14,10 @@ export class QQBotNotifier {
   private client: QQBot | null = null
   private clientKey = ''
   private receivingKey = ''
+  private connectionAttempt = 0
 
   constructor(
-    private readonly secrets: SecretStore,
+    private readonly secrets: Pick<SecretStore, 'get'>,
     private readonly onTargetDiscovered: (target: QQBotTarget) => Promise<void>,
     private readonly onMessageReceived: (target: QQBotTarget, content: string) => Promise<string | undefined>,
     private readonly onDiagnostic?: (level: LogLevel, message: string) => void,
@@ -29,7 +30,9 @@ export class QQBotNotifier {
       this.stop()
       return
     }
+    const attempt = ++this.connectionAttempt
     const secret = await this.requireSecret(bot)
+    if (attempt !== this.connectionAttempt) return
     const key = `${bot.appId}\u0000${secret}`
     if (this.receivingKey === key) return
     this.stop()
@@ -38,6 +41,7 @@ export class QQBotNotifier {
     client.on('ready', () => console.info('QQ 机器人服务已连接'))
     client.on('error', (error) => console.error(`QQ 机器人服务异常：${error.message}`))
     client.on('message', async (_context, message) => {
+      if (this.client !== client) return
       const target = message.replyTarget
       if (target.scope !== 'c2c' && target.scope !== 'group') return
       const discoveredTarget: QQBotTarget = {
@@ -56,13 +60,17 @@ export class QQBotNotifier {
       if (response) await client.sendText(target, response)
     })
     void client.start().catch((error) => {
-      if (this.receivingKey === key) this.receivingKey = ''
+      if (this.client === client) this.receivingKey = ''
       console.error(`QQ 机器人连接失败：${error instanceof Error ? error.message : String(error)}`)
     })
   }
 
   stop(): void {
+    this.connectionAttempt++
     this.client?.stop()
+    // The SDK retains event handlers after stop(). Never attach a second set.
+    this.client = null
+    this.clientKey = ''
     this.receivingKey = ''
   }
 

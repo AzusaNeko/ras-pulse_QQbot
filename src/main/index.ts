@@ -1,10 +1,11 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, net, Notification, screen, shell, Tray } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, screen, shell, Tray } from 'electron'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { AppSettings, PreferencePatch, BarkConfig, BarkTestResult, BulkSubscriptionPatch, FavoriteUpdate, MercariItem, NewSubscription, QQBotAccount, QQBotConfig, QQBotTarget, SaveBarkConfigInput, SaveQQBotConfigInput, Subscription } from '../shared/types'
-import { exposeBarkConfig, prepareBarkConfig } from './bark-config'
+import type { AppSettings, PreferencePatch, BarkTestResult, BulkSubscriptionPatch, FavoriteUpdate, MercariItem, NewSubscription, QQBotAccount, QQBotConfig, QQBotTarget, SaveBarkConfigInput, SaveQQBotConfigInput, Subscription } from '../shared/types'
+import { BarkSettingsManager } from './bark-settings'
 import { BarkNotifier } from './bark-notifier'
 import { MercariClient } from './mercari-client'
+import { readShopsPage } from './shops-page'
 import { isSupportedMercariImageUrl, parseMercariItemReference } from './mercari-item-url'
 import { MonitorEngine } from './monitor-engine'
 import { JsonStore } from './store'
@@ -92,10 +93,11 @@ async function showProductNotification(item: MercariItem, settings: AppSettings,
 function showFavoriteNotification(update: FavoriteUpdate, settings: AppSettings): void {
   const details = [
     update.sold ? '商品已售出' : '',
+    update.stockChange === 'outOfStock' ? '暂时缺货' : update.stockChange === 'restocked' ? '恢复在售' : '',
     update.priceChanged ? `价格变为 ¥${update.favorite.price.toLocaleString('ja-JP')}` : ''
   ].filter(Boolean).join(' · ')
   const item: MercariItem = { ...update.favorite, detectedAt: Date.now(), subscriptionId: 'favorite', keyword: '收藏' }
-  if (settings.notificationIncludeImage && isSupportedMercariImageUrl(item.thumbnail)) showImageToast(item, settings, item.thumbnail, false)
+  if (settings.notificationIncludeImage && isSupportedMercariImageUrl(item.thumbnail)) showImageToast(item, settings, item.thumbnail, false, details)
   else showNativeNotification('收藏商品状态变化', `${item.name}\n${details}`, !settings.soundEnabled, { id: `favorite-${item.id}-${Date.now()}`, onClick: () => void shell.openExternal(item.url) })
 }
 
@@ -105,7 +107,7 @@ function escapeHtml(value: string): string {
   })[character] ?? character)
 }
 
-function showImageToast(item: MercariItem, settings: AppSettings, imageUrl: string | undefined, isTest = false): void {
+function showImageToast(item: MercariItem, settings: AppSettings, imageUrl: string | undefined, isTest = false, favoriteDetails?: string): void {
   const display = screen.getPrimaryDisplay().workArea
   const width = 390
   const hasImage = Boolean(imageUrl)
@@ -131,7 +133,7 @@ function showImageToast(item: MercariItem, settings: AppSettings, imageUrl: stri
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false }
   })
   imageToastWindows.add(toast)
-  const title = escapeHtml(`${isTest ? '测试通知' : isUpdated ? '旧商品更新' : '发现上新'} · ${item.keyword}`)
+  const title = escapeHtml(favoriteDetails ? '收藏变化 · ' + favoriteDetails : `${isTest ? '测试通知' : isUpdated ? '旧商品更新' : '发现上新'} · ${item.keyword}`)
   const name = escapeHtml(settings.notificationIncludeName ? item.name : '检测到新商品')
   const priceText = settings.notificationIncludePrice ? escapeHtml(`¥${item.price.toLocaleString('ja-JP')}`) : ''
   const url = escapeHtml(item.url)
@@ -285,7 +287,7 @@ function registerIpc(): void {
   ipcMain.handle('favorites:add', (_event, item: MercariItem) => engine.addFavorite(item))
   ipcMain.handle('favorites:add-by-reference', async (_event, value: string) => {
     const reference = parseMercariItemReference(value)
-    const item = await mercariClient.getItem({
+    const item = await engine.lookupFavorite({
       id: reference.id,
       name: '',
       price: 0,
@@ -319,29 +321,12 @@ function registerIpc(): void {
       )
     }
   })
-  ipcMain.handle('bark:get-config', () => exposeBarkConfig(engine.settings().bark, (deviceId) => barkSecretStore.has(deviceId)))
-  ipcMain.handle('bark:save-config', async (_event, input: SaveBarkConfigInput): Promise<BarkConfig> => {
-    const previous = engine.settings().bark
-    const prepared = await prepareBarkConfig(input, (deviceId) => barkSecretStore.get(deviceId))
-    for (const entry of prepared.keysToStore) await barkSecretStore.set(entry.deviceId, entry.deviceKey)
-    await engine.updateSettings({ bark: prepared.settings })
-    const retainedIds = new Set(prepared.settings.devices.map((device) => device.id))
-    for (const device of previous.devices) if (!retainedIds.has(device.id)) await barkSecretStore.delete(device.id)
-    return exposeBarkConfig(prepared.settings, (deviceId) => barkSecretStore.has(deviceId))
-  })
-  ipcMain.handle('bark:remove-device', async (_event, deviceId: string): Promise<BarkConfig> => {
-    const previous = engine.settings().bark
-    if (!previous.devices.some((device) => device.id === deviceId)) throw new Error('未找到 Bark 设备')
-    const devices = previous.devices.filter((device) => device.id !== deviceId)
-    const settings = {
-      ...previous,
-      enabled: previous.enabled && devices.some((device) => device.enabled),
-      devices
-    }
+  const bark = new BarkSettingsManager(barkSecretStore, () => engine.settings().bark, async settings => {
     await engine.updateSettings({ bark: settings })
-    await barkSecretStore.delete(deviceId)
-    return exposeBarkConfig(settings, (id) => barkSecretStore.has(id))
   })
+  ipcMain.handle('bark:get-config', () => bark.read())
+  ipcMain.handle('bark:save-config', (_event, input: SaveBarkConfigInput) => bark.save(input))
+  ipcMain.handle('bark:remove-device', (_event, deviceId: string) => bark.remove(deviceId))
   ipcMain.handle('bark:test-device', async (_event, deviceId: string): Promise<BarkTestResult> => {
     const snapshot = engine.snapshot()
     const device = snapshot.settings.bark.devices.find((entry) => entry.id === deviceId)
@@ -478,10 +463,12 @@ function getQQNotifier(botId: string): QQBotNotifier {
     }
     const normalized = command.keyword.toLocaleLowerCase()
     if (command.type === 'add') {
-      if (currentTarget.keywords.some((entry) => entry.keyword.toLocaleLowerCase() === normalized)) return `你已经订阅了“${command.keyword}”。`
-      await replaceBotTargets(bot.id, (targets) => targets.map((entry) => isSameQQTarget(entry, target) ? { ...entry, keywords: [...entry.keywords, { keyword: command.keyword, excludeKeywords: command.excludeKeywords }] } : entry))
-      if (!engine.snapshot().subscriptions.some((entry) => entry.keyword.toLocaleLowerCase() === normalized)) await engine.add({ keyword: command.keyword, initialDisplayCount: 2 })
-      return `已添加关键词“${command.keyword}”。`
+      try {
+        const added = await engine.subscribeQQ(currentTarget, { keyword: command.keyword, excludeKeywords: command.excludeKeywords })
+        return added ? `已添加关键词“${command.keyword}”。` : `你已经订阅了“${command.keyword}”。`
+      } catch {
+        return '未能添加监控，请联系管理员检查监控配额和存储空间后重试。'
+      }
     }
     const matching = currentTarget.keywords.find((entry) => entry.keyword.toLocaleLowerCase() === normalized)
     if (!matching) return `你尚未订阅“${command.keyword}”。`
@@ -510,9 +497,15 @@ app.whenReady().then(async () => {
   const userData = app.getPath('userData')
   secretStore = new SecretStore(join(userData, 'qqbot-secret.dat'))
   barkSecretStore = new SecretStore(join(userData, 'bark-device-keys.dat'), 'Bark 设备密钥')
-  mercariClient = new MercariClient((input, init) => net.fetch(input, init))
+  mercariClient = new MercariClient((input, init) => net.fetch(input, init), undefined, readShopsPage)
   engine = new MonitorEngine(mercariClient, new JsonStore(join(userData, 'state.json')))
-  await engine.start()
+  try {
+    await engine.start()
+  } catch (error) {
+    dialog.showErrorBox('监控启动失败', error instanceof Error ? error.message : String(error))
+    app.quit()
+    return
+  }
   barkNotifier = new BarkNotifier(
     barkSecretStore,
     (input, init) => net.fetch(input, init),

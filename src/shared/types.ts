@@ -57,6 +57,8 @@ export interface MercariItem {
 }
 
 export interface FavoriteItem {
+  /** Marks Shops sales confirmed against the product's own rendered offer. */
+  shopsStatusVerified?: boolean
   id: string
   name: string
   price: number
@@ -77,12 +79,15 @@ export interface FavoriteUpdate {
   favorite: FavoriteItem
   priceChanged: boolean
   sold: boolean
+  stockChange?: 'outOfStock' | 'restocked'
 }
 
 export type BarkNotificationLevel = 'active' | 'timeSensitive'
 
 export interface BarkDevice {
   id: string
+  /** Versioned reference in the encrypted store. Old installations use id. */
+  keyId?: string
   name: string
   enabled: boolean
 }
@@ -211,6 +216,7 @@ export interface AppSnapshot {
   /** Latest 300 activity entries used exclusively by the “全部” view. */
   globalRecentItems: MercariItem[]
   favorites: FavoriteItem[]
+  favoritesCooldownUntil?: number
   logs: LogEntry[]
   settings: AppSettings
   /** Keyword IDs still collecting their first displayable search baseline. */

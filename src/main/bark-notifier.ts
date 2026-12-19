@@ -55,6 +55,7 @@ export function buildBarkFavoritePayload(update: FavoriteUpdate, settings: BarkS
   const lines = [update.favorite.name, price(update.favorite.price)]
   const changes = [
     update.sold ? '商品已售出' : '',
+    update.stockChange === 'outOfStock' ? '暂时缺货' : update.stockChange === 'restocked' ? '恢复在售' : '',
     update.priceChanged
       ? update.favorite.previousPrice === undefined
         ? `价格变为 ${price(update.favorite.price)}`
@@ -118,7 +119,7 @@ export class BarkNotifier {
   }
 
   private async sendToDevice(device: BarkDevice, payload: BarkPayload, serverUrl: string): Promise<void> {
-    const deviceKey = await this.secrets.get(device.id)
+    const deviceKey = await this.secrets.get(device.keyId ?? device.id)
     if (!deviceKey) throw new Error('设备密钥未配置')
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {

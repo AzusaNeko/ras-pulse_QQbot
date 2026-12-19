@@ -2,7 +2,7 @@ import { modeNames, parseCategory, type SearchMode } from '../../shared/search-m
 import { useEffect, useMemo, useState, type FormEvent, type JSX, type ReactNode } from 'react'
 import type { AppSnapshot, BarkConfig, BarkDeviceConfig, BulkSubscriptionPatch, FavoriteItem, LogEntry, MercariItem, MonitorStatus, NewSubscription, QQBotAccount, QQBotConfig, QQBotTarget, SaveBarkConfigInput, Subscription } from '../../shared/types'
 import { countSpeedSlots, speedTier, NORMAL_INTERVALS, FAST_INTERVAL_MS, ULTRA_FAST_INTERVAL_MS } from '../../shared/intervals'
-import { isSoldMercariStatus } from '../../shared/mercari-status'
+import { isSoldMercariStatus, MERCARI_SHOPS_ITEM_TYPE, OUT_OF_STOCK } from '../../shared/mercari-status'
 
 const statusLabels: Record<MonitorStatus, string> = {
   watching: '监听中', paused: '已暂停', checking: '检查中', backoff: '重试中', error: '异常'
@@ -235,13 +235,22 @@ function AddFavoriteByReference({ onAdd }: { onAdd: (value: string) => Promise<b
   </form>
 }
 
+function favoriteStatus(item: FavoriteItem): 'available' | 'sold' | 'outOfStock' | 'unknown' {
+  if (item.error || (item.itemType === MERCARI_SHOPS_ITEM_TYPE && !item.shopsStatusVerified)) return 'unknown'
+  if (isSoldMercariStatus(item.status)) return 'sold'
+  if (item.status === OUT_OF_STOCK) return 'outOfStock'
+  return /^(ITEM_STATUS_ON_SALE|ON_SALE)$/i.test(item.status) ? 'available' : 'unknown'
+}
+
 function FavoriteCard({ item, onRemove }: { item: FavoriteItem; onRemove: (id: string) => void }): JSX.Element {
-  const sold = isSoldMercariStatus(item.status)
+  const stock = favoriteStatus(item)
+  const label = { available: '在售', sold: '已售出', outOfStock: '暂时缺货', unknown: '状态待确认' }[stock]
+  const shops = item.itemType === MERCARI_SHOPS_ITEM_TYPE
   const priceChange = item.previousPrice == null ? undefined : item.price - item.previousPrice
   const priceChangeLabel = priceChange == null || priceChange === 0 ? undefined : priceChange < 0 ? '降价' : '涨价'
-  return <article className={`favorite-card ${sold ? 'sold' : ''}`} onClick={() => void window.mercariPulse.openExternal(item.url)}>
+  return <article className={`favorite-card ${stock === 'sold' ? 'sold' : ''}`} onClick={() => void window.mercariPulse.openExternal(item.url)}>
     <img src={item.thumbnail} alt="" />
-    <div><span>{sold ? '已售出' : '收藏监控中'} · {item.lastCheckedAt ? timeAgo(item.lastCheckedAt) : '等待检查'}</span><strong>{item.name}</strong><b>{price(item.price)} <i className={`sale-type ${item.isAuction === true ? 'auction' : ''}`}>{item.isAuction === true ? '拍卖' : item.isAuction === false ? '直售' : '煤炉直售类'}</i>{sold && <i className="listing-status sold">已售</i>}</b>{priceChangeLabel && <small className={`favorite-price-change ${priceChange! < 0 ? 'decrease' : 'increase'}`}>{priceChangeLabel}：{price(item.previousPrice!)} → {price(item.price)}</small>}{item.error && <small>{item.error}</small>}</div>
+    <div><span>{label} · {item.lastCheckedAt ? timeAgo(item.lastCheckedAt) : '等待检查'}</span><strong>{item.name}</strong><b>{price(item.price)} <i className={`sale-type ${item.isAuction === true ? 'auction' : ''}`}>{shops ? 'Mercari Shops' : item.isAuction === true ? '拍卖' : item.isAuction === false ? '直售' : '煤炉直售类'}</i>{stock === 'sold' && <i className="listing-status sold">已售</i>}</b>{priceChangeLabel && <small className={`favorite-price-change ${priceChange! < 0 ? 'decrease' : 'increase'}`}>{priceChangeLabel}：{price(item.previousPrice!)} → {price(item.price)}</small>}{item.error && <small>{item.error}</small>}</div>
     <button className="icon-button danger" title="取消收藏" onClick={(event) => { event.stopPropagation(); onRemove(item.id) }}>×</button>
   </article>
 }
@@ -510,7 +519,7 @@ export function App(): JSX.Element {
   const [qqConfig, setQQConfig] = useState<QQBotConfig | null>(null)
   const [barkConfig, setBarkConfig] = useState<BarkConfig | null>(null)
   const [itemFilter, setItemFilter] = useState<'all' | string>('all')
-  const [favoriteFilter, setFavoriteFilter] = useState<'all' | 'auction' | 'direct' | 'sold' | 'available'>('all')
+  const [favoriteFilter, setFavoriteFilter] = useState<'all' | 'auction' | 'direct' | 'sold' | 'available' | 'outOfStock' | 'unknown'>('all')
   const [pendingRemoval, setPendingRemoval] = useState<Subscription | null>(null)
   const [draggingSubscriptionId, setDraggingSubscriptionId] = useState<string | undefined>()
   const [dragOverSubscriptionId, setDragOverSubscriptionId] = useState<string | undefined>()
@@ -573,7 +582,7 @@ export function App(): JSX.Element {
     if (favoriteFilter === 'all') return true
     if (favoriteFilter === 'auction') return favorite.isAuction === true
     if (favoriteFilter === 'direct') return favorite.isAuction !== true
-    return favoriteFilter === 'sold' ? isSoldMercariStatus(favorite.status) : !isSoldMercariStatus(favorite.status)
+    return favoriteStatus(favorite) === favoriteFilter
   }), [snapshot?.favorites, favoriteFilter])
 
   useEffect(() => {
@@ -663,13 +672,19 @@ export function App(): JSX.Element {
         </> : page === 'favorites' ? <>
           <header><div><p className="eyebrow">MY FAVORITES</p><h1>我的收藏</h1><p>每 30 秒检查一次商品价格与在售状态</p></div><div className="live-chip"><i /> {snapshot.favorites.length} 件收藏</div></header>
           <section className="section-block favorites-page">
+            {(snapshot.favoritesCooldownUntil ?? 0) > Date.now() &&
+              <p role="status">访问受限，收藏检查暂停至 {new Date(snapshot.favoritesCooldownUntil!).toLocaleTimeString('zh-CN')}，期间显示上次结果。</p>}
             <AddFavoriteByReference onAdd={(value) => action(window.mercariPulse.addFavoriteByReference(value))} />
             <div className="item-filters" role="tablist" aria-label="收藏商品分类">
               <button className={favoriteFilter === 'all' ? 'active' : ''} onClick={() => setFavoriteFilter('all')}>全部 <span>{snapshot.favorites.length}</span></button>
               <button className={favoriteFilter === 'auction' ? 'active' : ''} onClick={() => setFavoriteFilter('auction')}>拍卖 <span>{snapshot.favorites.filter((item) => item.isAuction === true).length}</span></button>
               <button className={favoriteFilter === 'direct' ? 'active' : ''} onClick={() => setFavoriteFilter('direct')}>直售 <span>{snapshot.favorites.filter((item) => item.isAuction !== true).length}</span></button>
-              <button className={favoriteFilter === 'available' ? 'active' : ''} onClick={() => setFavoriteFilter('available')}>未售出 <span>{snapshot.favorites.filter((item) => !isSoldMercariStatus(item.status)).length}</span></button>
-              <button className={favoriteFilter === 'sold' ? 'active' : ''} onClick={() => setFavoriteFilter('sold')}>已售出 <span>{snapshot.favorites.filter((item) => isSoldMercariStatus(item.status)).length}</span></button>
+              {(['available', 'outOfStock', 'sold', 'unknown'] as const).map(status =>
+                <button key={status} className={favoriteFilter === status ? 'active' : ''} onClick={() => setFavoriteFilter(status)}>
+                  {{ available: '在售', outOfStock: '暂时缺货', sold: '已售出', unknown: '状态待确认' }[status]} <span>{snapshot.favorites.filter(item => favoriteStatus(item) === status).length}</span>
+                </button>
+              )}
+
             </div>
             <div className="favorite-grid">{filteredFavorites.map((favorite) => <FavoriteCard key={favorite.id} item={favorite} onRemove={(id) => void action(window.mercariPulse.removeFavorite(id))} />)}{!filteredFavorites.length && <div className="empty-state compact"><b>{snapshot.favorites.length ? '该分类暂无收藏商品' : '还没有收藏商品'}</b><span>{snapshot.favorites.length ? '切换其他分类查看。' : '在“监控面板 → 商品动态”中点击 ♥ 即可收藏并监控。'}</span></div>}</div>
           </section>

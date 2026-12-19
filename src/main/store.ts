@@ -7,11 +7,13 @@ export interface PersistedState {
   subscriptions: Subscription[]
   recentItems: MercariItem[]
   favorites: FavoriteItem[]
+  favoritesCooldownUntil?: number
   logs: LogEntry[]
   settings: AppSettings
   seenBySubscription: Record<string, string[]>
-  /** Whether this subscription has successfully rendered its first baseline. */
+  /** Initial search IDs have been collected, even if some images are still unavailable. */
   baselineReadyBySubscription: Record<string, boolean>
+  pendingBaselineImages: Record<string, string[]>
   observedUpdatesBySubscription: Record<string, Record<string, ObservedListing>>
 }
 
@@ -63,6 +65,7 @@ export const defaultState: PersistedState = {
   },
   seenBySubscription: {},
   baselineReadyBySubscription: {},
+  pendingBaselineImages: {},
   observedUpdatesBySubscription: {}
 }
 
@@ -136,6 +139,7 @@ function normalizeBarkSettings(settings: Partial<AppSettings> | undefined): Bark
       if (!id || devices.has(id)) continue
       devices.set(id, {
         id,
+        ...(typeof candidate.keyId === 'string' && candidate.keyId ? { keyId: candidate.keyId } : {}),
         name: typeof candidate.name === 'string' ? candidate.name.trim() : '',
         enabled: Boolean(candidate.enabled)
       })
@@ -160,6 +164,11 @@ function normalizeStoredItem<T extends MercariItem | FavoriteItem>(item: T): T {
     itemType,
     url: buildMercariItemUrl({ ...item, itemType })
   }
+}
+
+function isStoredItem(item: MercariItem | FavoriteItem): boolean {
+  return !!item && typeof item.id === 'string' && !!item.id && typeof item.name === 'string' &&
+    typeof item.status === 'string' && typeof item.thumbnail === 'string' && Number.isFinite(item.price)
 }
 
 function normalizeObservedUpdates(value: unknown): PersistedState['observedUpdatesBySubscription'] {
@@ -214,7 +223,24 @@ export class JsonStore implements StateStore {
 
   async load(): Promise<PersistedState> {
     try {
-      const parsed = JSON.parse(await readFile(this.filePath, 'utf8')) as Partial<PersistedState>
+      const raw = await readFile(this.filePath, 'utf8').catch(error => {
+        if (error.code === 'ENOENT') return undefined
+        throw error
+      })
+      if (raw === undefined) return structuredClone(defaultState)
+      const parsed = JSON.parse(raw) as Partial<PersistedState>
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
+          (['subscriptions', 'favorites', 'recentItems'] as const).some(key => key in parsed && !Array.isArray(parsed[key]))) {
+        throw new Error('存档格式无效')
+      }
+      const favorites = (parsed.favorites ?? []).filter(isStoredItem)
+      const recentItems = (parsed.recentItems ?? []).filter(isStoredItem)
+      const logs = normalizeLogs(parsed.logs)
+      if (favorites.length !== (parsed.favorites?.length ?? 0) || recentItems.length !== (parsed.recentItems?.length ?? 0)) {
+        const backup = `${this.filePath}.${Date.now()}.bak`
+        await writeFile(backup, raw, { flag: 'wx' })
+        logs.unshift({ id: 'recovery-' + Date.now(), timestamp: Date.now(), level: 'warn', message: '已跳过异常商品记录，原存档备份至 ' + backup })
+      }
       return {
         ...defaultState,
         ...parsed,
@@ -237,16 +263,16 @@ export class JsonStore implements StateStore {
           monitorUpdates: typeof subscription.monitorUpdates === 'boolean' ? subscription.monitorUpdates : true,
           windowsNotificationsEnabled: typeof subscription.windowsNotificationsEnabled === 'boolean' ? subscription.windowsNotificationsEnabled : true
         })),
-        recentItems: (parsed.recentItems ?? []).map((item) => ({ ...normalizeStoredItem(item), isAuction: typeof item.isAuction === 'boolean' ? item.isAuction : undefined })),
-        favorites: (parsed.favorites ?? []).map((item) => ({ ...normalizeStoredItem(item), isAuction: typeof item.isAuction === 'boolean' ? item.isAuction : undefined })),
-        logs: normalizeLogs(parsed.logs),
+        recentItems: recentItems.map((item) => ({ ...normalizeStoredItem(item), isAuction: typeof item.isAuction === 'boolean' ? item.isAuction : undefined })),
+        favorites: favorites.map((item) => ({ ...normalizeStoredItem(item), isAuction: typeof item.isAuction === 'boolean' ? item.isAuction : undefined })),
+        logs,
         seenBySubscription: parsed.seenBySubscription ?? {},
         baselineReadyBySubscription: parsed.baselineReadyBySubscription ?? {},
+        pendingBaselineImages: parsed.pendingBaselineImages ?? {},
         observedUpdatesBySubscription: normalizeObservedUpdates(parsed.observedUpdatesBySubscription)
       }
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.error('Failed to read state', error)
-      return structuredClone(defaultState)
+      throw new Error(`无法读取监控存档，已停止启动并保留原文件。请检查或恢复：${this.filePath}`, { cause: error })
     }
   }
 

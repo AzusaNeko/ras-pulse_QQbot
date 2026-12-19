@@ -61,3 +61,55 @@ it('retains single-account QQ groups and subscriptions through migration and sav
     targets: [{ botId: 'legacy-default', keywords: [{ keyword: '相机', excludeKeywords: [] }] }]
   }])
 })
+
+it('refuses to overwrite an unreadable state on startup', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'mercari-pulse-store-'))
+  temporaryDirectories.push(dir)
+  const path = join(dir, 'state.json')
+  const { writeFile } = await import('node:fs/promises')
+  for (const raw of ['{"subscriptions":[', 'null', '[]', '{"favorites":{}}']) {
+    await writeFile(path, raw)
+    await expect(new JsonStore(path).load()).rejects.toThrow()
+    expect(await readFile(path, 'utf8')).toBe(raw)
+  }
+})
+
+it('quarantines malformed entries without losing good favorites or settings', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'mercari-pulse-store-'))
+  temporaryDirectories.push(dir)
+  const path = join(dir, 'state.json')
+  const { writeFile, readdir } = await import('node:fs/promises')
+  const raw = JSON.stringify({
+    settings: { notificationsEnabled: false },
+    favorites: [null, { id: 'm123456', name: 'abc', price: 10, status: 'on_sale', thumbnail: '' }]
+  })
+  await writeFile(path, raw)
+  const store = new JsonStore(path)
+  const state = await store.load()
+  expect(state.settings.notificationsEnabled).toBe(false)
+  expect(state.favorites.map(f => f.id)).toEqual(['m123456'])
+  await store.save(state)
+  const backup = (await readdir(dir)).find(file => file.endsWith('.bak'))
+  expect(await readFile(join(dir, backup!), 'utf8')).toBe(raw)
+})
+
+it('restores the matching Bark server and encrypted key reference after restart', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'mercari-pulse-store-'))
+  temporaryDirectories.push(directory)
+  const path = join(directory, 'state.json')
+  const state = structuredClone(defaultState)
+  state.settings.bark = { ...state.settings.bark, enabled: true, serverUrl: 'https://notify.example',
+    devices: [{ id: 'phone', keyId: 'rotated', name: 'A', enabled: true }] }
+  await new JsonStore(path).save(state)
+  const restored = (await new JsonStore(path).load()).settings.bark
+  const { BarkNotifier } = await import('./bark-notifier')
+  const requests: string[] = []
+  const notifier = new BarkNotifier({ get: async key => key === 'rotated' ? 'current-key' : undefined },
+    async (url, options) => {
+      requests.push(url + ' ' + JSON.parse(String(options?.body)).device_key)
+      return Response.json({ code: 200 })
+    })
+  await notifier.sendTest(restored.devices[0], restored)
+  expect(requests).toEqual(['https://notify.example/push current-key'])
+  expect(await readFile(path, 'utf8')).not.toContain('current-key')
+})

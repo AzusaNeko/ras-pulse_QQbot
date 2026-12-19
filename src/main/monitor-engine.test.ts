@@ -888,3 +888,145 @@ it('retains deduplication when an earlier item temporarily drops out of a switch
   expect(events.map(entry => entry.id)).toEqual(['fresh'])
   engine.stop()
 })
+
+it('alerts on the first on-sale match after a sold-only category baseline', async () => {
+  const source = new FakeSource()
+  const engine = new MonitorEngine(source, new MemoryStore())
+  await engine.start()
+  try {
+    const id = (await engine.add({ keyword: 'abc', searchMode: 'category', categoryId: 1289 })).subscriptions[0].id
+    const events: string[] = []
+    engine.on('newItem', row => events.push(row.id))
+    source.items = [item('other'), { ...item('abc-old'), status: 'ITEM_STATUS_SOLD_OUT' }]
+    await engine.checkNow(id)
+    source.items = [item('abc-fresh')]
+    await engine.checkNow(id)
+    expect(events).toEqual(['abc-fresh'])
+  } finally { engine.stop() }
+})
+
+it('continues live monitoring while initial images retry silently, even for a partial baseline', async () => {
+  const source = new FakeSource()
+  const engine = new MonitorEngine(source, new MemoryStore())
+  await engine.start()
+  try {
+    for (const partial of [false, true]) {
+      const id = (await engine.add({ keyword: 'photo-' + partial, initialDisplayCount: 2 })).subscriptions[0].id
+      const events: string[] = []
+      engine.on('newItem', row => { if (row.subscriptionId === id) events.push(row.id) })
+      source.items = partial ? [item('missing'), item('ok')] : [item('missing')]
+      source.inaccessible.add('missing')
+      await engine.checkNow(id)
+      expect(engine.snapshot().initialSyncingSubscriptionIds).not.toContain(id)
+      source.items.unshift(item('live'))
+      await engine.checkNow(id)
+      source.inaccessible.clear()
+      await engine.checkNow(id)
+      expect(events).toEqual(['live'])
+      expect(engine.snapshot().recentItems.filter(row => row.subscriptionId === id && row.id === 'missing'))
+        .toMatchObject([{ discoveryType: 'baseline' }])
+      await engine.remove(id)
+    }
+  } finally { engine.stop() }
+})
+
+it('does not replay a price change after a stale search response', async () => {
+  const { engine, source, id, events } = await watching()
+  try {
+    for (const updatedAt of [11, 10, 11, 12]) {
+      source.items = [{ ...item('original'), updatedAt, price: 2000 - updatedAt * 100 }]
+      await engine.checkNow(id)
+    }
+    expect(events.map(event => event.updateSummary)).toEqual(['价格 ¥1,000 → ¥900', '价格 ¥900 → ¥800'])
+  } finally { engine.stop() }
+})
+
+it('does not advertise sold or trading details as new, but still reports a known sale', async () => {
+  const { engine, source, id, events } = await watching()
+  try {
+    source.items = [item('gone'), item('bought'), { ...item('original'), updatedAt: 11 }]
+    for (const row of source.items) source.details.set(row.id, { ...row, status: row.id === 'bought' ? 'trading' : 'ITEM_STATUS_SOLD_OUT' })
+    await engine.checkNow(id)
+    await engine.checkNow(id)
+    expect(events.map(row => [row.id, row.discoveryType])).toEqual([['original', 'updated']])
+    expect(engine.snapshot().recentItems.map(row => row.id)).toEqual(['original'])
+  } finally { engine.stop() }
+})
+
+it('stops the favorite batch on 429 and honors the cooldown across restarts and additions', async () => {
+  vi.useFakeTimers()
+  const source = new FakeSource()
+  const store = new MemoryStore()
+  store.state.favorites = ['a', 'b'].map(id => ({ ...item(id), addedAt: Date.now() }))
+  let engine = new MonitorEngine(source, store)
+  try {
+    const calls: string[] = []
+    source.getItem = async row => {
+      calls.push(row.id)
+      if (calls.length === 1) throw new Error('Mercari item API 429')
+      return row
+    }
+    await engine.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls).toEqual(['a'])
+    engine.stop()
+    engine = new MonitorEngine(source, store)
+    await engine.start()
+    await engine.addFavorite(item('c'))
+    await vi.advanceTimersByTimeAsync(899999)
+    expect(calls).toEqual(['a'])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(calls).toEqual(['a', 'c', 'a', 'b'])
+    expect(engine.snapshot().favorites.every(row => !row.error)).toBe(true)
+  } finally { engine.stop(); vi.useRealTimers() }
+})
+
+it('rechecks old Shops sales and keeps monitoring temporary stockouts through restock and sale', async () => {
+  vi.useFakeTimers()
+  const source = new FakeSource()
+  const store = new MemoryStore()
+  const shop = { ...item('shop'), itemType: 'ITEM_TYPE_BEYOND', status: 'ITEM_STATUS_SOLD_OUT' }
+  store.state.favorites = [{ ...shop, addedAt: 1 }]
+  const engine = new MonitorEngine(source, store)
+  const changes: string[] = []
+  engine.on('favoriteUpdate', update => changes.push(update.sold ? 'sold' : update.stockChange ?? 'price'))
+  try {
+    source.details.set(shop.id, { ...shop, status: 'ITEM_STATUS_OUT_OF_STOCK' })
+    await engine.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(engine.snapshot().favorites[0].status).toBe('ITEM_STATUS_OUT_OF_STOCK')
+    for (const status of ['ITEM_STATUS_ON_SALE', 'ITEM_STATUS_OUT_OF_STOCK', 'ITEM_STATUS_OUT_OF_STOCK', 'ITEM_STATUS_ON_SALE', 'ITEM_STATUS_SOLD_OUT']) {
+      source.details.set(shop.id, { ...shop, status })
+      await vi.advanceTimersByTimeAsync(30000)
+    }
+    expect(changes).toEqual(['restocked', 'outOfStock', 'restocked', 'sold'])
+    expect(engine.snapshot().favorites[0].status).toBe('ITEM_STATUS_SOLD_OUT')
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(source.detailRequests).toBe(6)
+  } finally { engine.stop(); vi.useRealTimers() }
+})
+
+it('commits a QQ subscription and its task together, and repairs an orphan on retry', async () => {
+  const { engine, store } = await watching(100)
+  const target = { id: 't', botId: 'bot', type: 'group' as const, label: '群', enabled: true, targetId: 'qq', keywords: [] }
+  const keyword = { keyword: '相册', excludeKeywords: ['坏'] }
+  try {
+    await engine.saveQQBot({ id: 'bot', appId: '100', enabled: false, targets: [target], commandPanelIds: {} })
+    await engine.updatePreferences({ defaultIntervalMs: 100 })
+    await expect(engine.subscribeQQ(target, keyword)).rejects.toThrow('配额')
+    expect(engine.settings().qqBots[0].targets[0].keywords).toEqual([])
+    await engine.updatePreferences({ defaultIntervalMs: 1000 })
+    vi.spyOn(store, 'save').mockRejectedValueOnce(new Error('disk full'))
+    await expect(engine.subscribeQQ(target, keyword)).rejects.toThrow('disk full')
+    expect(engine.settings().qqBots[0].targets[0].keywords).toEqual([])
+    expect(engine.snapshot().subscriptions).toHaveLength(1)
+    await engine.subscribeQQ(target, keyword)
+    expect(store.state.settings.qqBots[0].targets[0].keywords).toEqual([keyword])
+    const added = store.state.subscriptions.find(row => row.keyword === keyword.keyword)!
+    expect(added.searchMode).toBe('normal')
+    await engine.remove(added.id)
+    await engine.subscribeQQ(target, keyword)
+    expect(store.state.subscriptions.filter(row => row.keyword === keyword.keyword)).toHaveLength(1)
+    expect(store.state.settings.qqBots[0].targets[0].keywords).toEqual([keyword])
+  } finally { engine.stop() }
+})
