@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { NetworkSettings } from '../shared/network'
 import type { PreferencePatch, BulkSubscriptionPatch, MercariItem, MonitorEvent, NewSubscription, QQCommandPanelSyncResult, SaveBarkConfigInput, SaveQQBotConfigInput, Subscription } from '../shared/types'
 
 contextBridge.exposeInMainWorld('mercariPulse', {
@@ -14,6 +15,9 @@ contextBridge.exposeInMainWorld('mercariPulse', {
   addFavoriteByReference: (value: string) => ipcRenderer.invoke('favorites:add-by-reference', value),
   removeFavorite: (itemId: string) => ipcRenderer.invoke('favorites:remove', itemId),
   updateSettings: (patch: PreferencePatch) => ipcRenderer.invoke('settings:update', patch),
+  getNetworkRoute: () => ipcRenderer.invoke('network:route'),
+  saveNetwork: (input: NetworkSettings) => ipcRenderer.invoke('network:save', input),
+  testNetwork: (input: NetworkSettings) => ipcRenderer.invoke('network:test', input),
   checkNow: (id: string) => ipcRenderer.invoke('monitor:check-now', id),
   resyncInitialResults: (id: string) => ipcRenderer.invoke('monitor:resync-initial', id),
   checkAllNow: () => ipcRenderer.invoke('monitor:check-all-now'),

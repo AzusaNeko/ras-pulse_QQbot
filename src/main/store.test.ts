@@ -113,3 +113,19 @@ it('restores the matching Bark server and encrypted key reference after restart'
   expect(requests).toEqual(['https://notify.example/push current-key'])
   expect(await readFile(path, 'utf8')).not.toContain('current-key')
 })
+
+it('defaults legacy settings to the system connection and restores a saved network configuration', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'mercari-pulse-store-'))
+  temporaryDirectories.push(dir)
+  const path = join(dir, 'state.json')
+  const { writeFile } = await import('node:fs/promises')
+  await writeFile(path, JSON.stringify({ settings: { theme: 'rose' } }))
+  const store = new JsonStore(path)
+  const state = await store.load()
+  expect(state.settings.network).toEqual({ mode: 'system', protocol: 'http', host: '127.0.0.1', port: 7897 })
+  state.settings.network = { mode: 'auto', protocol: 'socks5', host: 'localhost', port: 1080 }
+  await store.save(state)
+  expect((await store.load()).settings).toMatchObject({ theme: 'rose', network: state.settings.network })
+  await writeFile(path, JSON.stringify({ settings: { network: { mode: 'bad' }, theme: 'rose' } }))
+  expect((await store.load()).settings).toMatchObject({ theme: 'rose', network: { mode: 'system' } })
+})

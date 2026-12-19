@@ -1,4 +1,5 @@
 import { modeNames, parseCategory, type SearchMode } from '../../shared/search-mode'
+import { NetworkPreferences } from './NetworkPreferences'
 import { useEffect, useMemo, useState, type FormEvent, type JSX, type ReactNode } from 'react'
 import type { AppSnapshot, BarkConfig, BarkDeviceConfig, BulkSubscriptionPatch, FavoriteItem, LogEntry, MercariItem, MonitorStatus, NewSubscription, QQBotAccount, QQBotConfig, QQBotTarget, SaveBarkConfigInput, Subscription } from '../../shared/types'
 import { countSpeedSlots, speedTier, NORMAL_INTERVALS, FAST_INTERVAL_MS, ULTRA_FAST_INTERVAL_MS } from '../../shared/intervals'
@@ -691,10 +692,11 @@ export function App(): JSX.Element {
         </> : page === 'logs' ? <LogPanel logs={snapshot.logs} /> : page === 'qqbots' ? <>
           {qqConfig && <QQBotSettings config={qqConfig} onChange={setQQConfig} onNotice={setNotice} />}
         </> : <>
-          <header><div><p className="eyebrow">PREFERENCES</p><h1>偏好设置</h1><p>调整通知与默认轮询节奏</p></div></header>
+          <header><div><p className="eyebrow">PREFERENCES</p><h1>偏好设置</h1><p>设置网络连接、通知和默认轮询间隔</p></div></header>
+          <NetworkPreferences saved={snapshot.settings.network} />
           <section className="settings-panel">
             <Setting label="系统通知" detail="检测到上新时发送桌面通知"><label className="switch"><input type="checkbox" checked={snapshot.settings.notificationsEnabled} onChange={(e) => void action(window.mercariPulse.updateSettings({ notificationsEnabled: e.target.checked }))} /><span /></label></Setting>
-            <Setting label="通知显示商品图片" detail="通知立即出现，图片在窗口内直连加载；不保存到本地"><label className="switch"><input type="checkbox" checked={snapshot.settings.notificationIncludeImage} onChange={(e) => void action(window.mercariPulse.updateSettings({ notificationIncludeImage: e.target.checked }))} /><span /></label></Setting>
+            <Setting label="通知显示商品图片" detail="通知立即出现，图片按煤炉网络设置加载；不保存到本地"><label className="switch"><input type="checkbox" checked={snapshot.settings.notificationIncludeImage} onChange={(e) => void action(window.mercariPulse.updateSettings({ notificationIncludeImage: e.target.checked }))} /><span /></label></Setting>
             <Setting label="通知显示商品名称" detail="在通知正文中包含完整商品名称"><label className="switch"><input type="checkbox" checked={snapshot.settings.notificationIncludeName} onChange={(e) => void action(window.mercariPulse.updateSettings({ notificationIncludeName: e.target.checked }))} /><span /></label></Setting>
             <Setting label="通知显示商品价格" detail="在通知正文中包含日元价格"><label className="switch"><input type="checkbox" checked={snapshot.settings.notificationIncludePrice} onChange={(e) => void action(window.mercariPulse.updateSettings({ notificationIncludePrice: e.target.checked }))} /><span /></label></Setting>
             <Setting label="测试后台通知" detail="使用最新一条商品动态预览当前通知组合"><button className="secondary-button" onClick={() => void window.mercariPulse.testNotification().then((result) => setNotice(result.supported ? '测试通知已发送' : '系统通知不可用，已尝试托盘气泡提醒')).catch((error) => setNotice(String(error)))}>发送测试通知</button></Setting>

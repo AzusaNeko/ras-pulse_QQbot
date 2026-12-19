@@ -1,4 +1,5 @@
 import type { SearchOptions } from './search-mode'
+import type { ConnectionAttempt, NetworkRoute, NetworkSettings } from './network'
 export type MonitorStatus = 'watching' | 'paused' | 'checking' | 'backoff' | 'error'
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
@@ -123,6 +124,7 @@ export interface BarkTestResult {
 }
 
 export interface AppSettings {
+  network: NetworkSettings
   notificationsEnabled: boolean
   soundEnabled: boolean
   notificationIncludeImage: boolean
@@ -241,7 +243,8 @@ export interface BulkSubscriptionPatch {
 }
 
 export interface MonitorEvent {
-  type: 'snapshot' | 'new-item' | 'favorite-update' | 'progress' | 'qq-config'
+  type: 'snapshot' | 'new-item' | 'favorite-update' | 'progress' | 'qq-config' | 'network'
+  networkRoute?: NetworkRoute
   subscriptions?: Subscription[]
   snapshot?: AppSnapshot
   item?: MercariItem
@@ -261,6 +264,9 @@ export interface MercariPulseApi {
   addFavoriteByReference(value: string): Promise<AppSnapshot>
   removeFavorite(itemId: string): Promise<AppSnapshot>
   updateSettings(patch: PreferencePatch): Promise<AppSnapshot>
+  getNetworkRoute(): Promise<NetworkRoute>
+  saveNetwork(settings: NetworkSettings): Promise<NetworkRoute>
+  testNetwork(settings: NetworkSettings): Promise<ConnectionAttempt[]>
   checkNow(id: string): Promise<void>
   resyncInitialResults(id: string): Promise<AppSnapshot>
   checkAllNow(): Promise<{ requested: number; skipped: number }>

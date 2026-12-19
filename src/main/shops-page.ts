@@ -2,6 +2,8 @@ import { WebContentsView } from 'electron'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { ShopsPage, ShopsPageReader } from './mercari-client'
 
+export const SHOPS_PARTITION = 'shops-public'
+
 // Shops adds Product JSON-LD after hydration. Read public metadata in a
 // sandbox with a separate in-memory session and no preload or user cookies.
 const readMetadata = `(() => {
@@ -18,7 +20,7 @@ export const readShopsPage: ShopsPageReader = async (url, signal) => {
   if (!/^https:\/\/jp\.mercari\.com\/shops\/product\/[a-zA-Z0-9_-]+$/.test(url)) throw new Error('无效的店铺商品链接')
   signal.throwIfAborted()
   const view = new WebContentsView({
-    webPreferences: { partition: 'shops-public', sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
+    webPreferences: { partition: SHOPS_PARTITION, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
   })
   const wc = view.webContents
   const close = () => { if (!wc.isDestroyed()) wc.close() }

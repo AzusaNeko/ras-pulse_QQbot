@@ -1,11 +1,13 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, screen, shell, Tray } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, screen, session, shell, Tray } from 'electron'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { AppSettings, PreferencePatch, BarkTestResult, BulkSubscriptionPatch, FavoriteUpdate, MercariItem, NewSubscription, QQBotAccount, QQBotConfig, QQBotTarget, SaveBarkConfigInput, SaveQQBotConfigInput, Subscription } from '../shared/types'
 import { BarkSettingsManager } from './bark-settings'
 import { BarkNotifier } from './bark-notifier'
 import { MercariClient } from './mercari-client'
-import { readShopsPage } from './shops-page'
+import { readShopsPage, SHOPS_PARTITION } from './shops-page'
+import { MercariNetwork } from './network'
+import type { NetworkSettings } from '../shared/network'
 import { isSupportedMercariImageUrl, parseMercariItemReference } from './mercari-item-url'
 import { MonitorEngine } from './monitor-engine'
 import { JsonStore } from './store'
@@ -18,7 +20,8 @@ let window: BrowserWindow | null = null
 let tray: Tray | null = null
 let quitting = false
 let engine: MonitorEngine
-let mercariClient: MercariClient
+const MARKET_PARTITION = 'mercari-monitor'
+let network: MercariNetwork
 let secretStore: SecretStore
 let barkSecretStore: SecretStore
 let barkNotifier: BarkNotifier
@@ -130,7 +133,7 @@ function showImageToast(item: MercariItem, settings: AppSettings, imageUrl: stri
     alwaysOnTop: true,
     show: false,
     backgroundColor: '#00000000',
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false }
+    webPreferences: { partition: MARKET_PARTITION, sandbox: true, contextIsolation: true, nodeIntegration: false }
   })
   imageToastWindows.add(toast)
   const title = escapeHtml(favoriteDetails ? '收藏变化 · ' + favoriteDetails : `${isTest ? '测试通知' : isUpdated ? '旧商品更新' : '发现上新'} · ${item.keyword}`)
@@ -194,6 +197,7 @@ function createWindow(): void {
     title: 'Mercari Pulse',
     autoHideMenuBar: true,
     webPreferences: {
+      partition: MARKET_PARTITION,
       preload: join(currentDir, '../preload/index.cjs'),
       sandbox: true,
       contextIsolation: true,
@@ -377,6 +381,12 @@ function registerIpc(): void {
     await engine.updateSettings({ qqBots: settings.qqBots.map((entry) => entry.id === bot.id ? { ...entry, commandPanelIds: result.panelIds } : entry) })
     return result
   })
+  ipcMain.handle('network:route', () => network.route)
+  ipcMain.handle('network:test', (_event, input: NetworkSettings) => network.test(input))
+  ipcMain.handle('network:save', async (_event, input: NetworkSettings) => {
+    await network.apply(input, async settings => { await engine.updateSettings({ network: settings }) })
+    return network.route
+  })
   ipcMain.handle('settings:update', async (_event, patch: PreferencePatch) => {
     const snapshot = await engine.updatePreferences(patch)
     if (patch.launchAtStartup !== undefined || patch.launchMinimized !== undefined) syncWindowsStartup(snapshot.settings)
@@ -481,7 +491,7 @@ function getQQNotifier(botId: string): QQBotNotifier {
     await replaceBotTargets(bot.id, (targets) => targets.map((entry) => isSameQQTarget(entry, target) ? { ...entry, keywords: entry.keywords.filter((keyword) => keyword.keyword.toLocaleLowerCase() !== normalized) } : entry))
     return `已移除关键词“${matching.keyword}”。`
   }, (level, message) => void engine.recordDiagnostic(level, message).catch((error) => console.error(`QQ 诊断日志写入失败：${error}`)),
-  (url, init) => net.fetch(url, init))
+  network.fetch)
   qqNotifiers.set(botId, notifier)
   return notifier
 }
@@ -497,10 +507,16 @@ app.whenReady().then(async () => {
   const userData = app.getPath('userData')
   secretStore = new SecretStore(join(userData, 'qqbot-secret.dat'))
   barkSecretStore = new SecretStore(join(userData, 'bark-device-keys.dat'), 'Bark 设备密钥')
-  mercariClient = new MercariClient((input, init) => net.fetch(input, init), undefined, readShopsPage)
+  network = new MercariNetwork(
+    session.fromPartition(MARKET_PARTITION),
+    session.fromPartition(SHOPS_PARTITION),
+    session.fromPartition('mercari-connection-test', { cache: false }),
+    networkRoute => broadcast({ type: 'network', networkRoute })
+  )
+  const mercariClient = new MercariClient(network.fetch, undefined, network.shopsReader(readShopsPage))
   engine = new MonitorEngine(mercariClient, new JsonStore(join(userData, 'state.json')))
   try {
-    await engine.start()
+    await engine.start(settings => network.apply(settings.network))
   } catch (error) {
     dialog.showErrorBox('监控启动失败', error instanceof Error ? error.message : String(error))
     app.quit()

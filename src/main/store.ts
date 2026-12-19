@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { defaultNetwork, validateNetwork } from '../shared/network'
 import type { AppSettings, BarkDevice, BarkSettings, FavoriteItem, LogEntry, MercariItem, QQBotKeyword, Subscription } from '../shared/types'
 import { buildMercariItemUrl, isMercariShopsItem, MERCARI_SHOPS_ITEM_TYPE } from './mercari-item-url'
 
@@ -37,6 +38,7 @@ export const defaultState: PersistedState = {
   favorites: [],
   logs: [],
   settings: {
+    network: { ...defaultNetwork },
     notificationsEnabled: true,
     soundEnabled: true,
     notificationIncludeImage: false,
@@ -212,6 +214,10 @@ function normalizeSpeedQuota(value: unknown, fallback: number): number {
   return Number.isFinite(numeric) ? Math.max(0, Math.min(20, Math.trunc(numeric))) : fallback
 }
 
+function storedNetwork(value: unknown): AppSettings['network'] {
+  try { return validateNetwork(value) } catch { return { ...defaultNetwork } }
+}
+
 export class JsonStore implements StateStore {
   /**
    * Multiple keyword checks may finish at the same moment. Serialize disk
@@ -247,6 +253,7 @@ export class JsonStore implements StateStore {
         settings: {
           ...defaultState.settings,
           ...parsed.settings,
+          network: storedNetwork(parsed.settings?.network),
           qqBotTargets: (parsed.settings?.qqBotTargets ?? []).map((target) => ({ ...target, botId: target.botId ?? 'legacy-default', keywords: normalizeQQKeywords(target.keywords) })),
           qqCommandPanelIds: parsed.settings?.qqCommandPanelIds ?? {},
           qqCommandPanelAppId: parsed.settings?.qqCommandPanelAppId ?? '',

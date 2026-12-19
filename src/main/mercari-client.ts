@@ -7,6 +7,9 @@ import { buildMercariItemUrl, isMercariShopsItem, isSupportedMercariImageUrl } f
 
 const SEARCH_URL = 'https://api.mercari.jp/v2/entities:search'
 const REQUEST_TIMEOUT_MS = 8_000
+type SearchQuery = Pick<Subscription, 'id' | 'keyword' | 'excludeKeyword' | 'minPrice' | 'maxPrice' | 'searchMode' | 'categoryId'>
+
+export class MercariTimeoutError extends Error {}
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 export interface ShopsPage {
@@ -167,7 +170,12 @@ export class MercariClient implements ItemSource {
     return [...unique.values()]
   }
 
-  private async searchByStatus(subscription: Subscription, statuses: string[]): Promise<MercariItem[]> {
+  async testSearch(): Promise<number> {
+    const items = await this.searchByStatus({ id: 'network-test', keyword: 'Nintendo Switch', excludeKeyword: '' }, ['STATUS_ON_SALE'], true)
+    return items.length
+  }
+
+  private async searchByStatus(subscription: SearchQuery, statuses: string[], test = false): Promise<MercariItem[]> {
     const { searchMode, categoryId } = validateMode(subscription)
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), this.timeoutMs)
@@ -235,6 +243,7 @@ export class MercariClient implements ItemSource {
         throw new Error(`Mercari API ${response.status}${detail ? `: ${detail}` : ''}`)
       }
       const payload = (await response.json()) as SearchResponse
+      if (test && !Array.isArray(payload?.items)) throw new Error('返回的内容不是有效的商品列表')
       if (process.env.MERCARI_PULSE_DEBUG_RESPONSE === '1') {
         console.error(JSON.stringify(payload).slice(0, 2_000))
       }
@@ -244,7 +253,7 @@ export class MercariClient implements ItemSource {
       }))
     } catch (error) {
       if (controller.signal.aborted) {
-        throw new Error('Mercari 请求超时，请检查网络或系统代理')
+        throw new MercariTimeoutError('Mercari 请求超时，请检查网络或系统代理')
       }
       throw error
     } finally {

@@ -70,9 +70,10 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     this.validator = new ListingValidator(source)
   }
 
-  async start(): Promise<void> {
+  async start(beforePolling?: (settings: AppSettings) => Promise<void>): Promise<void> {
     this.stopped = false
     this.state = await this.store.load()
+    if (beforePolling) await beforePolling(this.settings())
     const retained = this.retainRecentItems(this.state.recentItems)
     if (retained.length !== this.state.recentItems.length) {
       this.state.recentItems = retained
