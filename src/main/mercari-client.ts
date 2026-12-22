@@ -94,7 +94,7 @@ export interface ItemImageValidator {
 }
 
 export interface ItemDetailSource {
-  getItem(item: MercariItem): Promise<MercariItem | undefined>
+  getItem(item: MercariItem, signal?: AbortSignal): Promise<MercariItem | undefined>
 }
 
 function base64urlJson(value: unknown): string {
@@ -123,6 +123,23 @@ export function createDpop(method: string, url: string, requestId: string = rand
   return `${data}.${signature}`
 }
 
+// Search returns auction.highestBid as text, item details return
+// auction_info.highest_bid as yen. Neither an auction flag nor initial_price
+// is a bid. Keep the ordinary price if a bid is absent or a placeholder.
+function listingPrice(item: ApiItem): number {
+  const auction = item.auction_info ?? item.auctionInfo ?? item.auction
+  if (!auction) return Number(item.price)
+  const bid = typeof auction !== 'object' ? undefined
+    : 'highest_bid' in auction ? auction.highest_bid
+      : 'highestBid' in auction ? auction.highestBid : undefined
+  for (const value of [bid, item.price]) {
+    if (typeof value !== 'number' && !(typeof value === 'string' && /^\d+$/.test(value.trim()))) continue
+    const yen = Number(value)
+    if (Number.isSafeInteger(yen) && yen > 0) return yen
+  }
+  return NaN
+}
+
 export function parseSearchResponse(
   response: SearchResponse,
   subscription: Pick<Subscription, 'id' | 'keyword'>,
@@ -130,7 +147,7 @@ export function parseSearchResponse(
 ): MercariItem[] {
   if (!Array.isArray(response.items)) return []
   return response.items.flatMap((item) => {
-    const numericPrice = Number(item.price)
+    const numericPrice = listingPrice(item)
     if (!item.id || !item.name || !Number.isFinite(numericPrice)) return []
     return [{
       id: item.id,
@@ -279,25 +296,27 @@ export class MercariClient implements ItemSource {
     }
   }
 
-  async getItem(item: MercariItem): Promise<MercariItem | undefined> {
-    if (isMercariShopsItem(item)) return this.getShopsItem(item)
+  async getItem(item: MercariItem, signal?: AbortSignal): Promise<MercariItem | undefined> {
+    if (isMercariShopsItem(item)) return this.getShopsItem(item, signal)
     const url = `https://api.mercari.jp/items/get?id=${encodeURIComponent(item.id)}&include_auction=true`
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), this.timeoutMs)
     try {
       const response = await this.fetcher(url, {
-        signal: controller.signal,
+        signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
         headers: { accept: '*/*', dpop: createDpop('GET', url), 'x-platform': 'web', 'user-agent': 'python-mercari' }
       })
       if (response.status === 404) return { ...item, status: 'ITEM_STATUS_SOLD_OUT', detectedAt: Date.now() }
       if (!response.ok) throw new Error(`Mercari item API ${response.status}`)
       const payload = await response.json() as { item?: ApiItem, data?: { item?: ApiItem } | ApiItem }
       const detail = (payload.item ?? (payload.data && 'item' in payload.data ? payload.data.item : payload.data)) as ApiItem | undefined
-      if (!detail || typeof detail !== 'object' || !detail.id || !detail.name || !Number.isFinite(Number(detail.price))) return undefined
+      if (!detail || typeof detail !== 'object' || detail.id !== item.id || !detail.name) return undefined
+      const price = listingPrice(detail)
+      if (!Number.isFinite(price)) return undefined
       return {
         ...item,
         name: detail.name,
-        price: Number(detail.price),
+        price,
         thumbnail: detail.thumbnails?.[0] ?? item.thumbnail,
         status: detail.status ?? item.status,
         isAuction: Boolean(detail.auction_info ?? detail.auctionInfo ?? detail.auction ?? detail.isAuction),
@@ -318,13 +337,14 @@ export class MercariClient implements ItemSource {
   }
 
   /** Shops listings do not support the ordinary item-detail endpoint. */
-  private async getShopsItem(item: MercariItem): Promise<MercariItem | undefined> {
+  private async getShopsItem(item: MercariItem, parent?: AbortSignal): Promise<MercariItem | undefined> {
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), this.readShopsPage ? 2 * this.timeoutMs : this.timeoutMs)
     try {
       const url = buildMercariItemUrl(item)
+      const signal = parent ? AbortSignal.any([parent, controller.signal]) : controller.signal
       const { scripts, stockLabel } = this.readShopsPage
-        ? await this.readShopsPage(url, controller.signal) : await this.staticShopsPage(url, controller.signal)
+        ? await this.readShopsPage(url, signal) : await this.staticShopsPage(url, signal)
       const match = findShopsOffer(scripts, url)
       if (!match || (this.readShopsPage && !match.identified)) throw new Error('无法确认当前店铺商品，稍后重试')
       const { product, offer } = match

@@ -976,7 +976,8 @@ it('stops the favorite batch on 429 and honors the cooldown across restarts and 
     await vi.advanceTimersByTimeAsync(899999)
     expect(calls).toEqual(['a'])
     await vi.advanceTimersByTimeAsync(1)
-    expect(calls).toEqual(['a', 'c', 'a', 'b'])
+    // New and skipped favorites go first, ahead of the previous blocker.
+    expect(calls).toEqual(['a', 'c', 'b', 'a'])
     expect(engine.snapshot().favorites.every(row => !row.error)).toBe(true)
   } finally { engine.stop(); vi.useRealTimers() }
 })

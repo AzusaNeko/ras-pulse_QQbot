@@ -120,6 +120,10 @@ export function App(): JSX.Element {
       .catch((error) => setBootError(String(error)))
     return window.mercariPulse.onMonitorEvent((event) => {
       if (event.networkRoute) setRoute(event.networkRoute)
+      if (event.favoriteSnapshot) {
+        const favorites = event.favoriteSnapshot
+        setSnapshot(current => current && { ...current, ...favorites })
+      }
       if (event.subscriptions) {
         const updates = new Map(event.subscriptions.map((task) => [task.id, task]))
         setSnapshot(

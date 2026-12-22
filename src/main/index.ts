@@ -11,6 +11,7 @@ import { MercariNetwork } from './network'
 import type { NetworkSettings } from '../shared/network'
 import { isSupportedMercariImageUrl, parseMercariItemReference } from './mercari-item-url'
 import { MonitorEngine } from './monitor-engine'
+import { registerKeywordIpc } from './keyword-ipc'
 import { JsonStore } from './store'
 import { QQBotNotifier } from './qq-bot-notifier'
 import { SecretStore } from './secret-store'
@@ -270,6 +271,7 @@ function createTray(): void {
 function registerIpc(): void {
   ipcMain.handle('app:get-version', () => app.getVersion())
   ipcMain.handle('monitor:snapshot', () => engine.snapshot())
+  registerKeywordIpc(engine, () => window)
   ipcMain.handle('monitor:add', (_event, input: NewSubscription) => engine.add(input))
   ipcMain.handle('monitor:update', (_event, id: string, patch: Partial<Subscription>) => engine.update(id, patch))
   ipcMain.handle('monitor:reorder', (_event, ids: string[]) => engine.reorder(ids))
@@ -309,6 +311,7 @@ function registerIpc(): void {
   })
   ipcMain.handle('monitor:dismiss-item', (_event, subscriptionId: string, itemId: string) => engine.dismissRecentItem(subscriptionId, itemId))
   ipcMain.handle('favorites:add', (_event, item: MercariItem) => engine.addFavorite(item))
+  ipcMain.handle('favorites:check', (_event, itemId?: string) => engine.checkFavorites(itemId))
   ipcMain.handle('favorites:add-by-reference', async (_event, value: string) => {
     const reference = parseMercariItemReference(value)
     const item = await engine.lookupFavorite({
@@ -324,7 +327,7 @@ function registerIpc(): void {
       keyword: '收藏'
     })
     if (!item?.name || !Number.isFinite(item.price)) throw new Error('未找到该商品：链接可能已失效、商品不存在，或不是 Mercari 商品。')
-    return engine.addFavorite(item)
+    return engine.addFavorite(item, true)
   })
   ipcMain.handle('favorites:remove', (_event, itemId: string) => engine.removeFavorite(itemId))
   ipcMain.handle('monitor:check-now', (_event, id: string) => engine.checkNow(id))
@@ -583,6 +586,7 @@ app.whenReady().then(async () => {
       for (const result of results) if (result.status === 'rejected') console.error(`QQ 推送失败：${result.reason instanceof Error ? result.reason.message : String(result.reason)}`)
     })
   })
+  engine.on('favoriteProgress', favoriteSnapshot => broadcast({ type: 'favorite-progress', favoriteSnapshot }))
   engine.on('favoriteUpdate', (favoriteUpdate) => {
     broadcast({ type: 'favorite-update', favoriteUpdate })
     const settings = engine.settings()

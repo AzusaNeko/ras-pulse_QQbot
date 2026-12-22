@@ -1,6 +1,6 @@
 {
   "name": "mercari-pulse",
-  "version": "0.4.86",
+  "version": "0.4.87-preview.2",
   "private": true,
   "description": "Low-latency Mercari keyword monitor desktop app",
   "main": "out/main/index.js",
@@ -13,7 +13,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "smoke:api": "node --experimental-strip-types scripts/smoke-api.ts"
+    "smoke:api": "node --experimental-strip-types scripts/smoke-api.ts",
+    "smoke:catalog": "npm run build && electron scripts/smoke-catalog.cjs",
+    "smoke:preview": "npm run build && electron scripts/smoke-preview.cjs"
   },
   "build": {
     "appId": "com.mercari-pulse.desktop",

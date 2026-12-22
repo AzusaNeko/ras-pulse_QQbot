@@ -12,7 +12,7 @@ button, input, select { font: inherit; color: inherit; }
 button { border: 0; background: none; padding: 0; cursor: pointer; }
 button, a { -webkit-user-select: none; }
 button:disabled, input:disabled, select:disabled { opacity: .45; cursor: not-allowed; }
-button:not(:disabled):active { transform: translateY(1px); }
+button:not(:disabled, .product-open):active { transform: translateY(1px); }
 button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button, input, select { transition: color .14s, background-color .14s, border-color .14s, box-shadow .14s; }
 svg.lucide { flex: none; width: 17px; height: 17px; stroke-width: 1.8; }
@@ -199,6 +199,7 @@ button.mode-label:hover { text-decoration: underline; }
 }
 .product:hover, .product:focus-within { box-shadow: var(--shadow); border-color: color-mix(in srgb,var(--accent) 50%,var(--line)); }
 .product:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
+.product-open { display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: auto 1fr; width: 100%; height: 100%; text-align: left; }
 .product.sold { border-color: color-mix(in srgb,var(--danger) 47%,var(--line)); }
 .product.auction:not(.sold) { border-color: color-mix(in srgb,var(--warning) 46%,var(--line)); }
 .photo { display: grid; place-items: center; background: var(--field); aspect-ratio: 1.27; overflow: hidden; position: relative; }
@@ -211,30 +212,29 @@ button.mode-label:hover { text-decoration: underline; }
 .product-copy { min-width: 0; padding: 13px 14px 14px; display: flex; flex-direction: column; gap: 7px; }
 .product-meta, .product-price { display: flex; align-items: center; min-width: 0; gap: 8px; }
 .product-meta { font-size: 12px; color: var(--muted); }
-.product-meta time { position: relative; margin-left: auto; flex: none; z-index: 2; cursor: help; font-size: 11.5px; }
-.product-title { text-align: left; line-height: 1.5; font-weight: 500; font-size: 14px; overflow-wrap: anywhere; }
-.product-title::after { content: ""; position: absolute; inset: 0; z-index: 1; }
-.product-title span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-height: 3em; }
+.product-meta time { margin-left: auto; flex: none; font-size: 11.5px; }
+.product-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-height: 3em; line-height: 1.5; font-weight: 500; font-size: 14px; overflow-wrap: anywhere; }
 .product-price { min-height: 25px; flex-wrap: wrap; gap: 5px; }
 .product-price strong { font-size: 18px; font-weight: 650; letter-spacing: -.25px; }
 .product-price .sale, .latency, .increase, .decrease { display: inline-flex; align-items: center; color: var(--muted); font-style: normal; font-size: 11px; gap: 3px; }
 .sale.auction, .increase, .update-text { color: var(--warning); }
 .decrease { color: var(--positive); }
-.latency { margin-left: auto; position: relative; z-index: 2; cursor: help; }
+.latency { margin-left: auto; }
 .product-price svg.lucide { width: 13px; height: 13px; }
 .product-copy small { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.product-copy small.update-text, .product-copy small.warning { color: var(--warning); position: relative; z-index: 2; }
+.product-copy small.update-text, .product-copy small.warning { color: var(--warning); }
 .heart, .dismiss { position: absolute; display: grid; place-items: center; z-index: 3; width: 30px; height: 30px; top: 9px; right: 9px; border-radius: 50%; color: #2b3542; background: #ffffffe8; box-shadow: 0 1px 5px #0002; }
 .heart:hover, .heart.selected, .dismiss:hover { color: #df3a5e; }
 .heart:hover, .dismiss:hover { background: #fff; }
 .dismiss { opacity: 0; right: 44px; }
 .product:is(:hover,:focus-within) .dismiss { opacity: 1; }
 .products.list { grid-template-columns: minmax(0,1fr); gap: 9px; }
-.list .product { display: grid; grid-template-columns: 112px minmax(0,1fr); align-items: center; padding-right: 52px; border-radius: 11px; }
+.list .product { border-radius: 11px; }
+.list .product-open { grid-template-columns: 112px minmax(0,1fr); grid-template-rows: auto; align-items: center; padding-right: 52px; }
 .list .photo { aspect-ratio: auto; height: 100%; min-height: 110px; }
 .list .photo img { position: absolute; }
 .list .product-copy { gap: 4px; }
-.list .product-title span { min-height: auto; }
+.list .product-title { min-height: auto; }
 .list .product-price { gap: 10px; }
 .list .heart, .list .dismiss { top: 15px; right: 12px; color: var(--muted); background: transparent; box-shadow: none; }
 .list .dismiss { top: 55px; }
@@ -250,6 +250,19 @@ button.mode-label:hover { text-decoration: underline; }
 .favorites-page { display: flex; flex-direction: column; height: 100%; padding-bottom: 0; max-width: none; }
 .favorites-page .catalog { padding: 0; flex: 1; }
 .favorites-page .catalog-scroll { margin: 0 -10px; padding-inline: 10px; }
+.favorites-page > header { margin-bottom: 12px; }
+.favorite-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--muted); margin-bottom: 15px; font-variant-numeric: tabular-nums; }
+.favorite-summary strong:not(.warning) { color: var(--text); font-weight: 550; }
+.favorite-summary button { margin-left: auto; min-height: 32px; padding: 6px 12px; font-size: 12px; color: var(--accent); }
+.favorite-check { display: flex; justify-content: center; align-items: center; gap: 6px; font-size: 12px; color: var(--accent); }
+.favorite-check:not(:disabled):hover { background: var(--hover); }
+.favorite-check svg.lucide { width: 14px; height: 14px; }
+.grid .product:has(.favorite-check) { display: grid; grid-template-rows: 1fr auto; }
+.grid .favorite-check { min-height: 34px; border-top: 1px solid var(--line); }
+.list .product:has(.favorite-check) .product-open { padding-right: 108px; }
+.list .favorite-check { position: absolute; bottom: 12px; right: 10px; padding: 6px; border-radius: 6px; }
+.favorites-page .badge.checking { background: var(--accent); color: var(--on-accent); }
+.favorites-page .list .badge { left: 5px; top: 6px; padding-inline: 5px; }
 .favorite-reference-form { width: min(51%,580px); position: relative; gap: 10px; }
 .favorite-reference-form > svg { position: absolute; left: 11px; color: var(--muted); }
 .favorite-reference-form input:not([type]) { padding-left: 36px; background: var(--pane); }

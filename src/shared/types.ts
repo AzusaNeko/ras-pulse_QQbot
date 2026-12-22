@@ -1,4 +1,5 @@
 import type { SearchOptions } from './search-mode'
+import type { KeywordPreview, KeywordResult } from './keyword-config'
 import type { ConnectionAttempt, NetworkRoute, NetworkSettings } from './network'
 export type MonitorStatus = 'watching' | 'paused' | 'checking' | 'backoff' | 'error'
 
@@ -70,6 +71,7 @@ export interface FavoriteItem {
   isAuction?: boolean
   addedAt: number
   lastCheckedAt?: number
+  lastSuccessAt?: number
   lastChangedAt?: number
   /** Price before the most recently observed price change. */
   previousPrice?: number
@@ -211,14 +213,23 @@ export interface SaveQQBotConfigInput {
   appSecret?: string
 }
 
-export interface AppSnapshot {
+export interface FavoriteSnapshot {
+  favorites: FavoriteItem[]
+  favoritesCooldownUntil?: number
+  favoriteProgress?: {
+    checking: string[]
+    queued: string[]
+    completed: number
+    nextCheckAt: number
+  }
+}
+
+export interface AppSnapshot extends FavoriteSnapshot {
   subscriptions: Subscription[]
   /** Per-keyword activity storage, capped independently at 200 entries per keyword. */
   recentItems: MercariItem[]
   /** Latest 300 activity entries used exclusively by the “全部” view. */
   globalRecentItems: MercariItem[]
-  favorites: FavoriteItem[]
-  favoritesCooldownUntil?: number
   logs: LogEntry[]
   settings: AppSettings
   /** Keyword IDs still collecting their first displayable search baseline. */
@@ -243,7 +254,8 @@ export interface BulkSubscriptionPatch {
 }
 
 export interface MonitorEvent {
-  type: 'snapshot' | 'new-item' | 'favorite-update' | 'progress' | 'qq-config' | 'network'
+  type: 'snapshot' | 'new-item' | 'favorite-update' | 'favorite-progress' | 'progress' | 'qq-config' | 'network'
+  favoriteSnapshot?: FavoriteSnapshot
   networkRoute?: NetworkRoute
   subscriptions?: Subscription[]
   snapshot?: AppSnapshot
@@ -254,6 +266,9 @@ export interface MonitorEvent {
 export interface MercariPulseApi {
   getAppVersion(): Promise<string>
   getSnapshot(): Promise<AppSnapshot>
+  exportKeywordConfig(): Promise<{ filePath: string; count: number } | undefined>
+  previewKeywordConfig(): Promise<KeywordPreview | undefined>
+  mergeKeywordConfig(token: string, choices: number[]): Promise<KeywordResult>
   addSubscription(input: NewSubscription): Promise<AppSnapshot>
   updateSubscription(id: string, patch: Partial<Subscription>): Promise<AppSnapshot>
   reorderSubscriptions(ids: string[]): Promise<AppSnapshot>
@@ -263,6 +278,7 @@ export interface MercariPulseApi {
   addFavorite(item: MercariItem): Promise<AppSnapshot>
   addFavoriteByReference(value: string): Promise<AppSnapshot>
   removeFavorite(itemId: string): Promise<AppSnapshot>
+  checkFavorites(itemId?: string): Promise<void>
   updateSettings(patch: PreferencePatch): Promise<AppSnapshot>
   getNetworkRoute(): Promise<NetworkRoute>
   saveNetwork(settings: NetworkSettings): Promise<NetworkRoute>

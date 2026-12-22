@@ -6,10 +6,15 @@ import type { AppSnapshot, AppSettings, BulkSubscriptionPatch, FavoriteUpdate, L
 import { matchesExcludeKeyword } from './exclude-keywords'
 import type { ItemDetailSource, ItemSource } from './mercari-client'
 import { isMercariAccessBlocked, ListingValidator } from './listing-validator'
-import { isSoldMercariStatus, MERCARI_SHOPS_ITEM_TYPE, OUT_OF_STOCK } from '../shared/mercari-status'
+import { isSoldMercariStatus, MERCARI_SHOPS_ITEM_TYPE } from '../shared/mercari-status'
+import type { FavoriteSnapshot } from '../shared/types'
+import { FavoriteMonitor } from './favorite-monitor'
 import { isMercariShopsItem } from './mercari-item-url'
 import type { ObservedListing, PersistedState, StateStore } from './store'
 import { countSpeedSlots, speedTier, ULTRA_FAST_INTERVAL_MS as MIN_INTERVAL_MS } from '../shared/intervals'
+import type { KeywordResult } from '../shared/keyword-config'
+import { exportKeywords, prepareMerge, previewKeywords, stageKeywords } from './keyword-config'
+import { backupKeywords } from './keyword-files'
 
 /** At most this many activity records are retained for one monitored keyword. */
 const MAX_RECENT_ITEMS_PER_KEYWORD = 200
@@ -41,6 +46,7 @@ export interface EngineEvents {
   qqConfig: []
   newItem: [MercariItem]
   favoriteUpdate: [FavoriteUpdate]
+  favoriteProgress: [FavoriteSnapshot]
 }
 
 export class MonitorEngine extends EventEmitter<EngineEvents> {
@@ -52,14 +58,14 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   private stopped = false
   private savePending = false
   private configWrite?: Promise<void>
+  private keywordPreview?: ReturnType<typeof previewKeywords>
   private readonly baselineRetryAt = new Map<string, number>()
   /** Existing tasks silently absorb search results from the time the app was offline. */
   private readonly startupResyncPending = new Set<string>()
   private readonly baselineEmptyAttempts = new Map<string, number>()
   private feedTimer: NodeJS.Timeout | undefined
   private healthTimer: NodeJS.Timeout | undefined
-  private favoriteTimer: NodeJS.Timeout | undefined
-  private favoritesRunning = false
+  private favorites!: FavoriteMonitor
   private startedAt = Date.now()
 
   constructor(
@@ -90,10 +96,19 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     for (const subscription of this.state.subscriptions) this.schedule(subscription.id, 120)
     this.healthTimer = setInterval(() => this.recoverStalledSubscriptions(), 5_000)
     this.healthTimer.unref()
-    this.favoriteTimer = setInterval(() => void this.checkFavorites(), 30_000)
-    this.favoriteTimer.unref()
+    this.favorites = new FavoriteMonitor(this.state, this.source as ItemSource & Partial<ItemDetailSource>, {
+      progress: () => this.emit('favoriteProgress', this.favorites.snapshot()),
+      persist: () => this.persistAndEmit(),
+      warn: message => this.recordLog('warn', message),
+      changed: update => {
+        const { favorite, sold, stockChange, priceChanged } = update
+        const change = sold ? ' · 已售出' : stockChange === 'outOfStock' ? ' · 暂时缺货' : stockChange === 'restocked' ? ' · 恢复在售' : ''
+        this.recordLog('info', `收藏商品状态变化：${favorite.name}${change}${priceChanged ? ` · 价格 ¥${favorite.previousPrice!.toLocaleString('ja-JP')} → ¥${favorite.price.toLocaleString('ja-JP')}` : ''}`)
+        this.emit('favoriteUpdate', update)
+      }
+    })
+    this.favorites.start()
     this.emitSnapshot()
-    void this.checkFavorites()
   }
 
   stop(): void {
@@ -105,8 +120,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     this.feedTimer = undefined
     if (this.healthTimer) clearInterval(this.healthTimer)
     this.healthTimer = undefined
-    if (this.favoriteTimer) clearInterval(this.favoriteTimer)
-    this.favoriteTimer = undefined
+    this.favorites?.stop()
   }
 
   windowsNotificationsEnabled(id: string): boolean {
@@ -123,13 +137,53 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
       subscriptions: structuredClone(this.state.subscriptions),
       recentItems,
       globalRecentItems: recentItems.slice(0, MAX_GLOBAL_RECENT_ITEMS),
-      favorites: structuredClone(this.state.favorites),
-      favoritesCooldownUntil: this.state.favoritesCooldownUntil,
+      ...this.favorites.snapshot(),
       logs: structuredClone(this.state.logs),
       settings: structuredClone(this.state.settings),
       initialSyncingSubscriptionIds: this.state.subscriptions.filter((subscription) => !this.state.baselineReadyBySubscription[subscription.id]).map((subscription) => subscription.id),
       startedAt: this.startedAt
     }
+  }
+
+  exportKeywordConfig() {
+    return { contents: exportKeywords(this.state.subscriptions), count: this.state.subscriptions.length }
+  }
+
+  async previewKeywordConfig(contents: string, fileName: string, backupPath: string) {
+    while (this.configWrite) await this.configWrite
+    this.keywordPreview = previewKeywords(contents, this.state, fileName, backupPath)
+    return structuredClone(this.keywordPreview.preview)
+  }
+
+  async mergeKeywordConfig(token: string, choices: number[]): Promise<KeywordResult> {
+    while (this.configWrite) await this.configWrite
+    const { edits, result, backupPath } = prepareMerge(this.state, this.keywordPreview, token, choices)
+    this.keywordPreview = undefined
+    if (!edits.size) return result
+    const backup = exportKeywords(this.state.subscriptions)
+    const write = backupKeywords(backupPath, backup).then(async () => {
+      const staged = stageKeywords(this.state, edits)
+      try {
+        await this.store.save(staged.next)
+      } catch (error) {
+        throw new Error(`存档写入失败，未合并任务。备份已保存至 ${backupPath}`, { cause: error })
+      }
+      staged.publish()
+      for (const id of staged.reset) {
+        this.pendingOffline.delete(id)
+        this.startupResyncPending.delete(id)
+        this.baselineEmptyAttempts.delete(id)
+        this.baselineRetryAt.delete(id)
+      }
+      staged.affected.forEach(({ id }, index) => {
+        this.running.get(id)?.abort()
+        this.schedule(id, 20 + index * 20)
+      })
+    })
+    this.configWrite = write.catch(() => undefined).finally(() => { this.configWrite = undefined })
+    await write
+    this.emitSnapshot()
+    return { ...result, backupPath }
   }
 
   private makeSubscription(input: NewSubscription): Subscription {
@@ -210,6 +264,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   }
 
   async reorder(ids: string[]): Promise<AppSnapshot> {
+    while (this.configWrite) await this.configWrite
     const currentIds = this.state.subscriptions.map((subscription) => subscription.id)
     if (ids.length !== currentIds.length || new Set(ids).size !== ids.length || ids.some((id) => !currentIds.includes(id))) {
       throw new Error('监控任务排序数据无效，请刷新后重试。')
@@ -222,6 +277,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   }
 
   async updateAll(patch: BulkSubscriptionPatch): Promise<AppSnapshot> {
+    while (this.configWrite) await this.configWrite
     if (!this.state.subscriptions.length) return this.snapshot()
     const intervalMs = patch.intervalMs === undefined ? undefined : Math.max(MIN_INTERVAL_MS, patch.intervalMs)
     if (intervalMs !== undefined && intervalMs < 1_000) {
@@ -245,6 +301,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   }
 
   async remove(id: string, removeRelatedItems = false): Promise<AppSnapshot> {
+    while (this.configWrite) await this.configWrite
     const removed = this.requireSubscription(id)
     this.running.get(id)?.abort()
     this.pendingOffline.delete(id)
@@ -275,22 +332,26 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     return this.snapshot()
   }
 
-  async addFavorite(item: MercariItem): Promise<AppSnapshot> {
+  async addFavorite(item: MercariItem, verified = false): Promise<AppSnapshot> {
+    if (this.stopped) throw new Error('收藏检查已停止')
     if (this.state.favorites.some((favorite) => favorite.id === item.id)) return this.snapshot()
+    const now = Date.now()
     this.state.favorites.unshift({
       id: item.id, name: item.name, price: item.price, thumbnail: item.thumbnail, url: item.url,
       status: item.status, itemType: isMercariShopsItem(item) ? MERCARI_SHOPS_ITEM_TYPE : item.itemType,
-      isAuction: item.isAuction, addedAt: Date.now()
+      isAuction: item.isAuction, addedAt: now,
+      ...(verified ? { lastCheckedAt: now, lastSuccessAt: now, shopsStatusVerified: isMercariShopsItem(item) } : {})
     })
     this.recordLog('info', `已收藏商品：${item.name}。`)
+    if (!verified && (this.state.favoritesCooldownUntil ?? 0) <= now) this.checkFavorites(item.id)
     await this.persistAndEmit()
-    void this.checkFavorites()
     return this.snapshot()
   }
 
   async removeFavorite(itemId: string): Promise<AppSnapshot> {
     const favorite = this.state.favorites.find((item) => item.id === itemId)
     this.state.favorites = this.state.favorites.filter((favorite) => favorite.id !== itemId)
+    this.favorites.remove(itemId)
     if (favorite) this.recordLog('info', `已取消收藏：${favorite.name}。`)
     await this.persistAndEmit()
     return this.snapshot()
@@ -365,6 +426,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
 
   /** Appends a keyword's newest initial cards without replaying any notifications. */
   async resyncInitialResults(id: string): Promise<AppSnapshot> {
+    while (this.configWrite) await this.configWrite
     const subscription = this.requireSubscription(id)
     if ((subscription.cooldownUntil ?? 0) > Date.now()) return this.snapshot()
     this.running.get(id)?.abort()
@@ -609,69 +671,12 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     }
   }
 
-  async lookupFavorite(item: MercariItem): Promise<MercariItem | undefined> {
-    const details = this.source as ItemSource & Partial<ItemDetailSource>
-    if ((this.state.favoritesCooldownUntil ?? 0) > Date.now()) throw new Error('收藏检查冷却中，请稍后再试')
-    if (!details.getItem) return
-    try {
-      return await details.getItem(item)
-    } catch (error) {
-      if (!isMercariAccessBlocked(error instanceof Error ? error.message : String(error))) throw error
-      this.state.favoritesCooldownUntil = Date.now() + ACCESS_BLOCK_COOLDOWN_MS
-      const message = 'Mercari 暂时限制访问，收藏检查暂停 15 分钟'
-      this.recordLog('warn', message)
-      await this.persistAndEmit()
-      throw new Error(message)
-    }
+  async lookupFavorite(item: MercariItem): Promise<MercariItem> {
+    return this.favorites.lookup(item)
   }
 
-  private async checkFavorites(): Promise<void> {
-    if (this.favoritesRunning || !this.state.favorites.length || (this.state.favoritesCooldownUntil ?? 0) > Date.now()) return
-    this.state.favoritesCooldownUntil = undefined
-    this.favoritesRunning = true
-    try {
-      for (const favorite of this.state.favorites) {
-        if (this.stopped || (this.state.favoritesCooldownUntil ?? 0) > Date.now()) break
-        // A sold listing is terminal. Keeping its final state is useful to the
-        // user, but polling it forever wastes requests and can add needless load.
-        const shops = isMercariShopsItem(favorite)
-        const wasSold = isSoldMercariStatus(favorite.status)
-        if (wasSold && (!shops || favorite.shopsStatusVerified)) continue
-        const original: MercariItem = { ...favorite, detectedAt: Date.now(), subscriptionId: 'favorite', keyword: '收藏' }
-        try {
-          const latest = await this.lookupFavorite(original)
-          if (!this.state.favorites.includes(favorite) || this.stopped) continue
-          favorite.lastCheckedAt = Date.now()
-          if (!latest) throw new Error('暂时无法读取商品详情，将自动重试')
-          const priceChanged = latest.price !== favorite.price
-          const previousPrice = favorite.price
-          const sold = latest.status !== favorite.status && isSoldMercariStatus(latest.status)
-          const stockChange = !shops || wasSold || sold || latest.status === favorite.status ? undefined
-            : latest.status === OUT_OF_STOCK ? 'outOfStock'
-              : favorite.status === OUT_OF_STOCK ? 'restocked' : undefined
-          if (shops) favorite.shopsStatusVerified = true
-          favorite.name = latest.name
-          favorite.price = latest.price
-          favorite.thumbnail = latest.thumbnail
-          favorite.status = latest.status
-          favorite.isAuction = latest.isAuction
-          favorite.error = undefined
-          if (priceChanged || sold || stockChange) {
-            if (priceChanged) favorite.previousPrice = previousPrice
-            favorite.lastChangedAt = Date.now()
-            const change = sold ? ' · 已售出' : stockChange === 'outOfStock' ? ' · 暂时缺货' : stockChange === 'restocked' ? ' · 恢复在售' : ''
-            this.recordLog('info', `收藏商品状态变化：${favorite.name}${change}${priceChanged ? ` · 价格 ¥${previousPrice.toLocaleString('ja-JP')} → ¥${favorite.price.toLocaleString('ja-JP')}` : ''}`)
-            this.emit('favoriteUpdate', { favorite: structuredClone(favorite), priceChanged, sold, stockChange })
-          }
-        } catch (error) {
-          favorite.lastCheckedAt = Date.now()
-          favorite.error = error instanceof Error ? error.message : String(error)
-        }
-      }
-      if (!this.stopped) await this.persistAndEmit()
-    } catch (error) {
-      console.error('收藏状态保存失败', error)
-    } finally { this.favoritesRunning = false }
+  checkFavorites(id?: string): void {
+    this.favorites.check(id)
   }
 
   /** Keeps newest records first and caps each keyword independently. */

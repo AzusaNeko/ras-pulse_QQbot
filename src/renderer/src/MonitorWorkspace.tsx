@@ -28,6 +28,7 @@ import {
 } from '../../shared/intervals'
 import { price, timeAgo, Modal, useViewChoice, type Action } from './Controls'
 import { Catalog } from './Catalog'
+import { KeywordTransfer } from './KeywordTransfer'
 
 const statusLabels: Record<MonitorStatus, string> = {
   watching: '监听中',
@@ -765,6 +766,7 @@ export function MonitorWorkspace({
       )}
       {modal === 'bulk' && (
         <Modal title="统一管理" onClose={() => setModal(undefined)}>
+          <KeywordTransfer />
           <label className="task-height-control">
             可见任务{' '}
             <input
