@@ -123,6 +123,8 @@ export class GoogleAccount {
     return { email: (await this.read())?.email }
   }
 
+  async syncIdentity() { return (await this.read())?.sub }
+
   async login() {
     const controller = this.loginController = new AbortController()
     try {

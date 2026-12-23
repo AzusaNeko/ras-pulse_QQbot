@@ -15,7 +15,8 @@ import type { ObservedListing, PersistedState, StateStore } from './store'
 import { countSpeedSlots, speedTier, normalizeSpeedQuota, speedLimit, ULTRA_FAST_INTERVAL_MS as MIN_INTERVAL_MS } from '../shared/intervals'
 import type { KeywordResult } from '../shared/keyword-config'
 import { exportKeywords, prepareMerge, previewKeywords, stageKeywords } from './keyword-config'
-import type { BackupCipher } from './google-backup'
+import type { BackupCipher, BackupData } from './google-backup'
+import { fingerprint, stageSync, type SyncCheckpoint } from './sync-config'
 import { backupKeywords } from './keyword-files'
 
 /** At most this many activity records are retained for one monitored keyword. */
@@ -39,6 +40,7 @@ function clampInitialDisplayCount(value?: number): number {
 }
 
 export interface EngineEvents {
+  configChanged: []
   snapshot: [AppSnapshot]
   progress: [Subscription]
   newItem: [MercariItem]
@@ -163,6 +165,56 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
       favorites: includeFavorites ? structuredClone(this.state.favorites) : undefined }
   }
 
+  get syncCheckpoint() { return this.state.googleSync }
+
+  syncFingerprint(include: boolean) {
+    return fingerprint(this.state.subscriptions, include ? this.state.favorites : undefined)
+  }
+
+  async configureSync(checkpoint?: SyncCheckpoint) {
+    while (this.configWrite) await this.configWrite
+    const write = this.store.save({ ...this.state, googleSync: checkpoint }).then(() => {
+      this.state.googleSync = checkpoint
+    })
+    this.configWrite = write.catch(() => undefined).finally(() => { this.configWrite = undefined })
+    await write
+  }
+
+  // Drive I/O runs outside the write lock. Never publish a plan made before a local edit.
+  async applySync(expected: string, data: BackupData, checkpoint: SyncCheckpoint) {
+    while (this.configWrite) await this.configWrite
+    if (this.stopped || this.state.googleSync?.owner !== checkpoint.owner ||
+        expected !== JSON.stringify(this.syncFingerprint(checkpoint.include))) return false
+    const staged = stageSync(this.state, data, checkpoint)
+    const write = this.store.save(staged.next).then(() => {
+      staged.publish()
+      for (const { id } of staged.removed) {
+        this.running.get(id)?.abort()
+        clearTimeout(this.timers.get(id))
+        this.timers.delete(id)
+        staged.reset.add(id)
+      }
+      for (const id of staged.reset) {
+        this.pendingOffline.delete(id)
+        this.startupResyncPending.delete(id)
+        this.baselineEmptyAttempts.delete(id)
+        this.baselineRetryAt.delete(id)
+      }
+      this.pruneListingDeliveries()
+      if (this.stopped) return
+      staged.affected.forEach(({ id }, index) => {
+        this.running.get(id)?.abort()
+        this.schedule(id, 20 + index * 20)
+      })
+      for (const id of staged.unfavorited) this.favorites.remove(id)
+      if (staged.addedFavorites && (this.state.favoritesCooldownUntil ?? 0) <= Date.now()) this.checkFavorites()
+    })
+    this.configWrite = write.catch(() => undefined).finally(() => { this.configWrite = undefined })
+    await write
+    this.emitSnapshot()
+    return true
+  }
+
   async previewKeywordConfig(contents: string, fileName: string, backupPath: string, items?: FavoriteSnapshot['favorites']) {
     while (this.configWrite) await this.configWrite
     const pending = previewKeywords(contents, this.state, fileName, backupPath)
@@ -211,6 +263,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     this.configWrite = write.catch(() => undefined).finally(() => { this.configWrite = undefined })
     await write
     this.emitSnapshot()
+    this.emit('configChanged')
     return { ...result, backupPath, favorites: preview.favorites }
   }
 
@@ -248,6 +301,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     this.state.subscriptions.unshift(subscription)
     this.recordLog('info', `已添加关键词监控：${subscription.keyword}（每 ${subscription.intervalMs} ms）。`)
     await this.persistAndEmit()
+    this.emit('configChanged')
     this.schedule(subscription.id, 20)
     return this.snapshot()
   }
@@ -287,6 +341,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     }
     this.recordLog('info', `已更新关键词监控：${subscription.keyword}。`)
     await this.persistAndEmit()
+    this.emit('configChanged')
     this.schedule(id, 20)
     return this.snapshot()
   }
@@ -301,6 +356,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     this.state.subscriptions = ids.map((id) => byId.get(id)!)
     this.recordLog('info', '已调整监控任务排序。')
     await this.persistAndEmit()
+    this.emit('configChanged')
     return this.snapshot()
   }
 
@@ -324,6 +380,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     ].filter(Boolean).join('；')
     this.recordLog('info', `已批量更新 ${this.state.subscriptions.length} 个监控任务：${changes}。`)
     await this.persistAndEmit()
+    this.emit('configChanged')
     if (intervalMs !== undefined) this.state.subscriptions.forEach((subscription, index) => this.schedule(subscription.id, 20 + index * 20))
     return this.snapshot()
   }
@@ -350,6 +407,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     this.timers.delete(id)
     this.recordLog('info', `已取消关键词监控：${removed.keyword}${removeRelatedItems ? '，并清理关联商品动态。' : '。'}`)
     await this.persistAndEmit()
+    this.emit('configChanged')
     return this.snapshot()
   }
 
@@ -375,6 +433,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     this.recordLog('info', `已收藏商品：${item.name}。`)
     if (!verified && (this.state.favoritesCooldownUntil ?? 0) <= now) this.checkFavorites(item.id)
     await this.persistAndEmit()
+    this.emit('configChanged')
     return this.snapshot()
   }
 
@@ -385,6 +444,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     this.favorites.remove(itemId)
     if (favorite) this.recordLog('info', `已取消收藏：${favorite.name}。`)
     await this.persistAndEmit()
+    this.emit('configChanged')
     return this.snapshot()
   }
 

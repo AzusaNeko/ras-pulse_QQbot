@@ -29,8 +29,8 @@
   </ul>
   <p>账号标识、邮箱、客户端标识和刷新令牌由 Windows 的本地安全存储机制加密保存。短期访问令牌用于向 Google 发送授权请求。需要再次访问时，应用会核对当前账号与授权身份是否相符。</p>
   <h2>哪些数据会上传</h2>
-  <p>首次加密导出或备份时，应用会在当前账号的 Drive 应用数据空间中保存随机生成的加密密钥。导出到本机时，配置文件只写到你选择的位置。选择云端备份并确认后，应用会把加密的关键词、过滤条件、价格、监控模式、间隔和任务开关等写入该空间。</p>
-  <p>只有勾选包含收藏时，云端备份才会加入商品标识、名称、价格、状态、商品类型、拍卖标记、收藏时间和受支持的缩略图地址。代理设置、推送密钥、Google 登录会话、运行日志和商品动态不会随备份上传。恢复时只在确认后合并，并先在本机生成加密备份。</p>
+  <p>首次加密导出或备份时，应用会在当前账号的 Drive 应用数据空间中保存随机生成的加密密钥。导出到本机时，配置文件只写到你选择的位置。在每台电脑上确认开启自动同步后，应用会将加密的关键词、过滤条件、价格、监控模式、间隔和任务开关等写入该空间，并在运行时定期检查更新。首次合并本机和云端内容。之后增删改会在已开启的电脑间自动同步，冲突时优先采用云端设置。</p>
+  <p>只有勾选同步收藏时，才会上传本机的收藏清单，包括商品标识、名称、价格、状态、商品类型、拍卖标记、收藏时间和受支持的缩略图地址。代理设置、推送密钥、Google 登录会话、运行日志和商品动态不会随备份上传。手动导入文件或旧版备份时，在确认后合并，并先在本机生成加密备份。自动同步只在本机保留用于比较变更的指纹和同步状态。</p>
   <h2>使用、共享和保护</h2>
   <p>应用通过 HTTPS 直接与 Google 交换授权和备份数据。Google 返回的账号资料和授权令牌不会发给 Mercari、Bark、GitHub 或开发者的服务器。恢复的任务会按你的监控和通知设置运行。应用不出售 Google 用户数据，不将其用于广告投放、用户画像或训练通用人工智能模型。</p>
   <p>Mercari Pulse 对从 Google API 获取的信息的使用及向其他应用的传输遵循 <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API 服务用户数据政策</a>，包括其中的有限使用要求。备份内容使用 AES-256-GCM 加密，密钥与备份均存放在同一 Google 账号的应用数据空间中。请保护好你的 Windows 和 Google 账号。</p>
@@ -38,7 +38,7 @@
   <ul>
     <li><strong>本地数据。</strong>每个关键词最多保留 200 条动态，运行日志最多保留 500 条。任务、收藏和偏好设置保留到你修改或删除。你可以在应用内移除任务、动态或收藏。本地导出文件和合并前备份需要单独管理。卸载会保留本机数据。如需彻底清除，请从托盘退出程序，确认不再需要数据后再删除 <code>%APPDATA%\mercari-pulse</code> 以及自行保存的导出文件。</li>
     <li><strong>登录信息。</strong>在「Google 账号与备份」点「退出」会清除本机保存的 Google 会话。要取消 Google 端的授权，请在 <a href="https://myaccount.google.com/connections">Google 账号的第三方连接</a> 中移除 Mercari Pulse。退出和撤销授权不会自动删除已保存的云端数据。</li>
-    <li><strong>云端数据。</strong>每次上传生成新版本，应用不定时删除旧备份。可在 <a href="https://drive.google.com/drive/settings">Google Drive 设置</a> 的「管理应用」中找到 Mercari Pulse，按 Google 提供的选项删除隐藏应用数据。<strong>删除密钥后，依赖它的云端备份与本机加密文件将无法恢复。</strong>请先确认已保留所需数据。</li>
+    <li><strong>云端数据。</strong>同步只更新当前配置，不创建历史备份。旧版手动上传的备份仍然保留。关闭同步、退出或切换账号会停止本机同步，不会删除本机或云端配置。可在 <a href="https://drive.google.com/drive/settings">Google Drive 设置</a> 的「管理应用」中找到 Mercari Pulse，按 Google 提供的选项删除隐藏应用数据。<strong>删除密钥后，依赖它的云端备份与本机加密文件将无法恢复。</strong>请先确认已保留所需数据。</li>
   </ul>
   <h2>网站、更新与联系</h2>
   <p>本站由 GitHub Pages 托管，未嵌入第三方统计脚本。GitHub 会出于安全目的记录访问者的 IP 地址。点击下载或在应用内检查更新时，客户端会访问 GitHub。详情见 <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub 隐私声明</a>和 <a href="https://policies.google.com/privacy">Google 隐私权政策</a>。</p>

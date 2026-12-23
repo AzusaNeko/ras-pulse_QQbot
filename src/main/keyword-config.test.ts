@@ -252,7 +252,7 @@ describe('账号和配置 IPC', () => {
       await call(action)
       await expect(commit(p)).rejects.toThrow('过期')
     }
-    await expect(call('google:upload', 0, true)).rejects.toThrow('账号已切换')
+    await expect(call('google:configure-sync', 0, true, true)).rejects.toThrow('账号已切换')
     for (const error of ['授权失效', '离线']) {
       p = await select()
       connect.mockRejectedValueOnce(new Error(error))

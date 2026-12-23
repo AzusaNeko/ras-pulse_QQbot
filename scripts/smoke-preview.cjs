@@ -47,11 +47,18 @@ const cloud = []
 const account = {
   sub: 'preview', email: 'demo@example.test',
   drive: {
-    list: async name => cloud.filter(file => file.name === name).map(({ id, createdTime }) => ({ id, createdTime })),
+    list: async name => cloud.filter(file => file.name === name)
+      .map(({ id, createdTime, version }) => ({ id, createdTime, version })),
+    replace: async (file, contents) => {
+      const target = cloud.find(row => row.id === file.id)
+      assert.equal(target.version, file.version)
+      target.contents = contents
+      return target.version = String(Number(target.version) + 1)
+    },
     download: async id => cloud.find(file => file.id === id).contents,
     create: async (name, contents) => {
       const id = 'file-' + cloud.length
-      cloud.push({ name, contents, id, createdTime: new Date().toISOString() })
+      cloud.push({ name, contents, id, createdTime: new Date().toISOString(), version: '1' })
       return id
     }
   }
@@ -386,14 +393,22 @@ async function cloudRestore(state, store) {
   await click('.google-trigger')
   await click('.google-storage input')
   await capture('google-backup')
-  await click('.google-panel button', '上传备份')
+  await click('.google-panel button', '确认合并并开启同步')
   assert.equal(cloud.length, 1)
   await capture('google-confirm')
-  await click('.google-panel button', '确认上传')
-  await until(() => has('.google-panel', '已备份 45 项关键词和 1 件收藏'), 'Drive upload')
+  await until(() => has('.sync-status', '已同步'), 'initial Drive sync')
+  await capture('google-synced')
   assert.equal(cloud.length, 2)
+  const synced = cloud.find(file => file.name === 'mercari-sync-v1.json')
+  const data = await modules.openBackup(account, synced.contents)
+  assert.equal(JSON.parse(data.keywords).tasks.length, 45)
+  assert.equal(data.favorites.length, 1)
+  await click('.google-panel button', '立即同步')
+  assert.equal(synced.version, '1')
+  await click('.google-panel button', '关闭同步')
+  await account.drive.create('mercari-backup-v2.json', synced.contents)
   state.favorites.pop()
-  await click('.google-panel button', '从云端恢复')
+  await click('.google-panel button', '查看旧版手动备份')
   await until(() => has('.google-files', '预览'), 'list cloud files')
   await click('.google-files button')
   await until(() => has('.keyword-preview', '收藏将新增 1 件'), 'cloud preview')
@@ -405,15 +420,15 @@ async function cloudRestore(state, store) {
   await click('.keyword-result .primary')
   await click('.google-user button', '切换账号')
   await until(() => js('!document.querySelector(".google-storage input").checked'), 'reset upload selection')
-  assert.equal(cloud.length, 2)
+  assert.equal(cloud.length, 3)
   assert.ok(await has('.google-user', 'second@example.test'))
   await click('.google-user button', '退出')
   assert.equal(signedIn, false)
   assert.equal(state.subscriptions.length, 45)
-  assert.equal(cloud.length, 2)
+  assert.equal(cloud.length, 3)
   await click('dialog[aria-label="Google 账号与备份"] [aria-label="关闭"]')
   await engine.removeFavorite(row.id)
-  console.log('Mock Google sign-in, explicit encrypted upload, favorite-only restore and logout passed')
+  console.log('Mock Google sign-in, automatic encrypted sync, legacy restore and logout passed')
 }
 
 async function run() {

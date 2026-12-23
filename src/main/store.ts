@@ -1,4 +1,5 @@
 import type { DeliveryHistory } from './listing-delivery'
+import type { SyncCheckpoint } from './sync-config'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { defaultNetwork, validateNetwork } from '../shared/network'
@@ -8,6 +9,7 @@ import type { AppSettings, BarkDevice, BarkSettings, FavoriteItem, LogEntry, Mer
 import { buildMercariItemUrl, isMercariShopsItem, MERCARI_SHOPS_ITEM_TYPE } from './mercari-item-url'
 
 export interface PersistedState {
+  googleSync?: SyncCheckpoint
   listingDeliveries: DeliveryHistory
   subscriptions: Subscription[]
   recentItems: MercariItem[]

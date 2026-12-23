@@ -1,6 +1,6 @@
 import type { SearchOptions } from './search-mode'
 import type { AppUpdateState, UpdateAction } from './app-update'
-import type { KeywordPreview, KeywordResult, GoogleStatus, CloudBackup } from './keyword-config'
+import type { KeywordPreview, KeywordResult, GoogleStatus, GoogleSyncStatus, CloudBackup } from './keyword-config'
 import type { ConnectionAttempt, NetworkRoute, NetworkSettings } from './network'
 export type MonitorStatus = 'watching' | 'paused' | 'checking' | 'backoff' | 'error'
 
@@ -277,7 +277,8 @@ export interface MercariPulseApi {
   googleLogin(): Promise<GoogleStatus>
   cancelGoogleLogin(): Promise<void>
   googleLogout(): Promise<GoogleStatus>
-  uploadBackup(revision: number, favorites: boolean): Promise<{ count: number; favorites: number }>
+  configureSync(revision: number, enabled: boolean, favorites: boolean): Promise<GoogleSyncStatus>
+  syncStatus(revision: number, now?: boolean): Promise<GoogleSyncStatus>
   listBackups(revision: number): Promise<CloudBackup[]>
   previewBackup(revision: number, id: string): Promise<KeywordPreview>
   exportKeywordConfig(): Promise<{ filePath: string; count: number } | undefined>

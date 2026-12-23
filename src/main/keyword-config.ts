@@ -15,7 +15,7 @@ const keys = new Set(['keyword', 'excludeKeyword', 'minPrice', 'maxPrice', 'sear
   'intervalMs', 'initialDisplayCount', ...Object.keys(switches)])
 
 // Explicit projection in both directions. Never spread file input or a live task across the boundary.
-function project(task: Subscription): KeywordConfig {
+export function project(task: Subscription): KeywordConfig {
   return {
     keyword: task.keyword,
     excludeKeyword: task.excludeKeyword ?? '',
@@ -88,18 +88,36 @@ export function exportKeywords(tasks: Subscription[]) {
       throw new Error(`本机第 ${index + 1} 项无法导出，${(error as Error).message}`)
     }
   })
+  return serializeKeywords(rows)
+}
+
+export function serializeKeywords(rows: KeywordConfig[]) {
   const contents = JSON.stringify({ format, version, tasks: rows }, null, 2) + '\n'
   if (rows.length > maxTasks || Buffer.byteLength(contents) > maxConfigBytes)
     throw new Error('本机配置超过 5000 项或 4 MB，无法生成可导入的文件')
   return contents
 }
 
-function revision(state: PersistedState) {
+export function syncKeywords(contents: string): KeywordConfig[] {
+  const { preview } = previewKeywords(contents, { subscriptions: [], settings: {
+    maxUltraFastSubscriptions: 0, maxFastSubscriptions: 0
+  } }, '', '')
+  return preview.rows.map(row => {
+    if (row.kind === 'invalid') throw new Error('云端关键词格式不正确，已保留本机配置。')
+    return row.incoming
+  })
+}
+
+type KeywordState = Pick<PersistedState, 'subscriptions'> & {
+  settings: Pick<PersistedState['settings'], 'maxUltraFastSubscriptions' | 'maxFastSubscriptions'>
+}
+
+function revision(state: KeywordState) {
   return JSON.stringify([state.settings.maxUltraFastSubscriptions, state.settings.maxFastSubscriptions,
     state.subscriptions.map(task => [task.id, project(task)])])
 }
 
-export function previewKeywords(contents: string, state: PersistedState, fileName: string, backupPath: string) {
+export function previewKeywords(contents: string, state: KeywordState, fileName: string, backupPath: string) {
   if (Buffer.byteLength(contents) > maxConfigBytes) throw new Error('文件不能超过 4 MB')
   let data: unknown
   try { data = JSON.parse(contents.replace(/^\uFEFF/, '')) }

@@ -3,6 +3,7 @@ import { basename } from 'node:path'
 import type { Connection } from './google-backup'
 import { encryptBackup, openBackup } from './google-backup'
 import { backupName, maxEnvelopeBytes } from './google-drive'
+import { GoogleSync } from './google-sync'
 import { keywordBackupPath, keywordFileName, readKeywordFile, saveKeywordFile } from './keyword-files'
 import type { MonitorEngine } from './monitor-engine'
 
@@ -12,11 +13,13 @@ interface Accounts {
   logout(): Promise<void>
   cancel(): void
   connect(): Promise<Connection>
+  syncIdentity?(): Promise<string | undefined>
 }
 
 export function registerKeywordIpc(engine: MonitorEngine, getWindow: () => BrowserWindow | null, google: Accounts) {
   const filters = [{ name: '账号加密配置', extensions: ['json'] }]
   const userData = app.getPath('userData')
+  const sync = new GoogleSync(engine, google)
   let revision = 0
   let busy = false
   let pending: { token: string; sub: string; text: string } | undefined
@@ -34,8 +37,10 @@ export function registerKeywordIpc(engine: MonitorEngine, getWindow: () => Brows
       const win = owner(event)
       if (busy) throw new Error('其他账号或备份操作正在进行，请稍后重试。')
       busy = true
-      try { return await run(win, ...args) }
-      finally { busy = false }
+      try {
+        await sync.suspend()
+        return await run(win, ...args)
+      } finally { busy = false; sync.resume() }
     })
   }
 
@@ -57,26 +62,36 @@ export function registerKeywordIpc(engine: MonitorEngine, getWindow: () => Brows
     owner(event)
     const current = revision
     const { email } = await google.status()
-    return { email, revision: current }
+    return { email, revision: current, sync: sync.status() }
   })
   handle('google:login', async () => {
     pending = undefined
     const { email } = await google.login()
-    return { email, revision: ++revision }
+    revision++
+    if (engine.syncCheckpoint) await sync.configure(false, false)
+    return { email, revision, sync: sync.status() }
   })
   handle('google:logout', async () => {
     pending = undefined
+    if (engine.syncCheckpoint) await sync.configure(false, false)
     await google.logout()
     return { revision: ++revision }
   })
-  handle('google:upload', async (_, expected: number, includeFavorites: boolean) => {
+  handle('google:configure-sync', async (_, expected: number, enabled: boolean, includeFavorites: boolean) => {
     checkRevision(expected)
-    if (typeof includeFavorites !== 'boolean') throw new Error('请选择是否包含收藏。')
-    const account = await google.connect()
-    const data = engine.backupData(includeFavorites)
-    const text = await encryptBackup(account, data)
-    await account.drive.create(backupName, text)
-    return { count: JSON.parse(data.keywords).tasks.length, favorites: data.favorites?.length ?? 0 }
+    if (typeof includeFavorites !== 'boolean' || typeof enabled !== 'boolean') throw new Error('同步设置无效。')
+    await sync.configure(enabled, includeFavorites)
+    return sync.status()
+  })
+  ipcMain.handle('google:sync', async (event, expected: number, now: boolean) => {
+    owner(event)
+    checkRevision(expected)
+    if (now === true) {
+      if (busy) throw new Error('其他账号操作正在进行，请稍后重试。')
+      await sync.run()
+      checkRevision(expected)
+    }
+    return sync.status()
   })
   handle('google:list', async (_, expected: number) => {
     checkRevision(expected)
@@ -119,4 +134,5 @@ export function registerKeywordIpc(engine: MonitorEngine, getWindow: () => Brows
     const { cipher } = await openBackup(account, text)
     return engine.mergeKeywordConfig(token, choices, cipher)
   })
+  return () => sync.stop()
 }

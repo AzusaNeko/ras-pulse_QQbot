@@ -281,7 +281,8 @@ function registerIpc(): void {
     clientLoader(app.isPackaged ? app.getAppPath() : undefined),
     googleSystemFetch(session.fromPartition('mercari-google', { cache: false }))
   )
-  registerKeywordIpc(engine, () => window, google)
+  const stopSync = registerKeywordIpc(engine, () => window, google)
+  app.once('before-quit', stopSync)
   app.once('before-quit', () => google.cancel())
   ipcMain.handle('monitor:add', (_event, input: NewSubscription) => engine.add(input))
   ipcMain.handle('monitor:update', (_event, id: string, patch: Partial<Subscription>) => engine.update(id, patch))

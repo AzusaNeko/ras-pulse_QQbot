@@ -21,7 +21,16 @@ export type KeywordRow =
   | { kind: 'same' | 'new'; incoming: KeywordConfig }
   | { kind: 'conflict'; incoming: KeywordConfig; local: KeywordConfig }
 
-export type GoogleStatus = { email?: string; revision: number }
+export interface GoogleSyncStatus {
+  enabled: boolean
+  include: boolean
+  phase: 'off' | 'pending' | 'syncing' | 'synced' | 'error'
+  lastSync?: number
+  error?: string
+  paused?: number
+  conflicts?: number
+}
+export type GoogleStatus = { email?: string; revision: number; sync?: GoogleSyncStatus }
 export type CloudBackup = { id: string; createdTime: string }
 type FavoriteChanges = { added: number; skipped: number }
 

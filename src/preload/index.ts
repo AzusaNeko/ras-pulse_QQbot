@@ -17,7 +17,9 @@ contextBridge.exposeInMainWorld('mercariPulse', {
   googleLogin: () => ipcRenderer.invoke('google:login'),
   cancelGoogleLogin: () => ipcRenderer.invoke('google:cancel'),
   googleLogout: () => ipcRenderer.invoke('google:logout'),
-  uploadBackup: (revision: number, favorites: boolean) => ipcRenderer.invoke('google:upload', revision, favorites),
+  configureSync: (revision: number, enabled: boolean, favorites: boolean) =>
+    ipcRenderer.invoke('google:configure-sync', revision, enabled, favorites),
+  syncStatus: (revision: number, now = false) => ipcRenderer.invoke('google:sync', revision, now),
   listBackups: (revision: number) => ipcRenderer.invoke('google:list', revision),
   previewBackup: (revision: number, id: string) => ipcRenderer.invoke('google:preview', revision, id),
   exportKeywordConfig: () => ipcRenderer.invoke('monitor:export-keywords'),
