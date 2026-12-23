@@ -1,25 +1,19 @@
-import { app, dialog, ipcMain, type BrowserWindow } from 'electron'
+import { app, ipcMain, type BrowserWindow } from 'electron'
+import { dirname } from 'node:path'
 import updater from 'electron-updater'
 import { ManualUpdate, type UpdateClient } from './app-update'
 
 function installedClient(): UpdateClient | undefined {
   if (!app.isPackaged || process.platform !== 'win32' || process.env.PORTABLE_EXECUTABLE_FILE) return
-  return updater.autoUpdater
+  return new updater.NsisUpdater()
 }
 
 export function registerUpdateIpc(getWindow: () => BrowserWindow | null, save: () => Promise<void>, client = installedClient()) {
+  // Use only the running executable's directory, never a renderer-supplied path.
+  if (client) client.installDirectory = dirname(app.getPath('exe'))
   const updates = new ManualUpdate(client, state => {
     const window = getWindow()
     if (window && !window.isDestroyed()) window.webContents.send('app:update-state', state)
-  }, async version => {
-    const window = getWindow()
-    if (!window || window.isDestroyed()) return false
-    const { response } = await dialog.showMessageBox(window, {
-      type: 'question', title: '软件更新', message: `现在安装 v${version} 吗？`,
-      detail: '应用将退出并启动安装程序，监控会暂时中断。安装完成后重新启动，保留本机设置和历史记录。',
-      buttons: ['安装并重启', '稍后再说'], defaultId: 1, cancelId: 1, noLink: true
-    })
-    return response === 0
   }, save)
 
   ipcMain.handle('app:update', (event, action: unknown) => {

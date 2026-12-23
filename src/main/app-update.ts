@@ -1,9 +1,10 @@
-import type { AppUpdater, UpdateInfo } from 'electron-updater'
+import type { NsisUpdater, UpdateInfo } from 'electron-updater'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import type { AppUpdateState, UpdateAction } from '../shared/app-update'
 
-export type UpdateClient = Pick<AppUpdater,
+export type UpdateClient = Pick<NsisUpdater,
+  'installDirectory' |
   'autoDownload' | 'autoInstallOnAppQuit' | 'allowDowngrade' | 'allowPrerelease' | 'disableWebInstaller' |
   'checkForUpdates' | 'downloadUpdate' | 'quitAndInstall' | 'on'>
 
@@ -38,7 +39,6 @@ export class ManualUpdate {
   constructor(
     private readonly client: UpdateClient | undefined,
     private readonly notify: (state: AppUpdateState) => void,
-    private readonly confirmInstall: (version: string) => Promise<boolean>,
     private readonly beforeInstall: () => Promise<void>
   ) {
     this.preview = !!client?.allowPrerelease
@@ -115,13 +115,13 @@ export class ManualUpdate {
     } else if (action === 'install' && state.phase === 'ready' && this.installer) {
       this.set({ ...state, phase: 'installing' })
       try {
-        if (!await this.confirmInstall(state.version)) return this.set(state)
         // The user may have left the downloaded file in the cache for hours.
         const hash = createHash('sha512')
         for await (const chunk of createReadStream(this.installer)) hash.update(chunk)
         if (hash.digest('base64') !== this.expectedHash) return this.fail('安装包校验失败，请从托盘退出软件，重新启动后再检查更新。')
         await this.beforeInstall()
-        client.quitAndInstall(false, true)
+        // The install button is the user's confirmation. Run NSIS silently and relaunch.
+        client.quitAndInstall(true, true)
       } catch {
         this.fail('准备安装失败，请确认安装包可用、存档可写后重试。')
       }

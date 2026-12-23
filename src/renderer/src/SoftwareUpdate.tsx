@@ -81,7 +81,7 @@ export function SoftwareUpdate({ version }: { version: string }): JSX.Element {
                 {state.percent != null && <span>{state.percent}%</span>}
               </div>
             )}
-            {phase === 'ready' && <p>安装时会暂时中断监控。选择稍后再说，正常退出时也不会自动安装。</p>}
+            {phase === 'ready' && <p>点击「安装并重启」后，应用将保存配置，在原目录静默安装并自动重启。监控会短暂中断。选择「稍后再说」不会自动安装。</p>}
           </div>
           <div className="modal-actions">
             {phase === 'available' && <button className="text-button update-recheck" onClick={() => run('check')}>重新检查</button>}

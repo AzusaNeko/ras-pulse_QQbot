@@ -26,10 +26,9 @@ function setup(preview = false) {
     quitAndInstall: vi.fn()
   })
   const notify = vi.fn()
-  const confirm = vi.fn(async () => true)
   const save = vi.fn(async () => {})
-  const manager = new ManualUpdate(client as unknown as UpdateClient, notify, confirm, save)
-  return { manager, client, notify, confirm, save }
+  const manager = new ManualUpdate(client as unknown as UpdateClient, notify, save)
+  return { manager, client, notify, save }
 }
 
 const folders: string[] = []
@@ -99,8 +98,8 @@ it('rejects mismatched tags, unexpected files, incomplete checksums and preview 
   expect(client.downloadUpdate).not.toHaveBeenCalled()
 })
 
-it('allows retry after download failure, guards concurrent actions and confirms before saving and installing', async () => {
-  const { manager, client, confirm, save } = setup()
+it('allows retry, then saves and silently restarts exactly once on the install action', async () => {
+  const { manager, client, save } = setup()
   await manager.run('check')
   client.downloadUpdate.mockRejectedValueOnce(new Error('offline'))
   await manager.run('download')
@@ -116,14 +115,13 @@ it('allows retry after download failure, guards concurrent actions and confirms 
   expect(manager.snapshot()).toMatchObject({ phase: 'downloading', percent: 42 })
   await Promise.all([manager.run('download'), manager.run('check'), manager.run('install'), downloading])
   expect(client.downloadUpdate).toHaveBeenCalledTimes(2)
-  expect(confirm).not.toHaveBeenCalled()
-  confirm.mockResolvedValueOnce(false)
-  await manager.run('install')
   expect(manager.snapshot().phase).toBe('ready')
   expect(save).not.toHaveBeenCalled()
+  expect(client.quitAndInstall).not.toHaveBeenCalled()
   await Promise.all([manager.run('install'), manager.run('install')])
   expect(save).toHaveBeenCalledOnce()
   expect(client.quitAndInstall).toHaveBeenCalledOnce()
+  expect(client.quitAndInstall).toHaveBeenCalledWith(true, true)
   expect(save.mock.invocationCallOrder[0]).toBeLessThan(client.quitAndInstall.mock.invocationCallOrder[0])
   client.emit('error', new Error('install failed'))
   expect(manager.snapshot().phase).toBe('error')
@@ -148,7 +146,7 @@ it('blocks modified cached files and a failed save', async () => {
 })
 
 it('does nothing outside a supported installation', async () => {
-  const updates = new ManualUpdate(undefined, vi.fn(), vi.fn(), vi.fn())
+  const updates = new ManualUpdate(undefined, vi.fn(), vi.fn())
   for (const action of ['check', 'download', 'install'] as const) await updates.run(action)
   expect(updates.snapshot().phase).toBe('unsupported')
 })

@@ -3,7 +3,7 @@
 const { app, BrowserWindow, dialog, ipcMain } = require('electron')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
-const { join } = require('node:path')
+const { dirname, join } = require('node:path')
 const { createServer } = require('node:http')
 const { setTimeout: delay } = require('node:timers/promises')
 const { buildSync } = require('esbuild')
@@ -21,7 +21,7 @@ app.disableHardwareAcceleration()
 console.log('Artifacts:', profile)
 const live = process.argv.includes('--live-check')
 const target = require(join(asar, 'package.json')).version
-const current = live ? target : '0.4.87-preview.3'
+const current = live ? target : '5.0.0'
 const filename = 'Mercari-Pulse-' + target + '-Setup.exe'
 const file = join(release, filename)
 const yaml = fs.readFileSync(join(release, 'latest.yml'), 'utf8')
@@ -33,7 +33,7 @@ async function simulate(client) {
   const base = '/AzusaNeko/ras-pulse_QQbot/releases'
   const tag = 'v' + target
   const atom = '<feed><entry><title>' + tag + '</title><link href="https://github.com' + base +
-    '/tag/' + tag + '"/><content>&lt;p&gt;轮询任务数支持不限数量，监控面板可直接导入和导出关键词。&lt;/p&gt;</content></entry></feed>'
+    '/tag/' + tag + '"/><content>&lt;p&gt;应用内更新支持静默安装。&lt;/p&gt;</content></entry></feed>'
   const executor = client.httpExecutor
   executor.request = async options => {
     requests++
@@ -93,7 +93,15 @@ async function run() {
   client.forceDevUpdateConfig = true
   client.updateConfigPath = join(resources, 'app-update.yml')
   Object.defineProperty(client.app, 'baseCachePath', { value: profile })
-  client.quitAndInstall = () => { installs++ }
+  // Exercise the real NSIS argument builder. Never launch the installer or quit the test runner.
+  let command, args, quits = 0
+  client.spawnLog = async (exe, options) => {
+    installs++
+    command = exe
+    args = options
+    return true
+  }
+  client.app.quit = () => { quits++ }
   client.logger = null
   client.on('error', error => console.log('Updater event:', error.code || error.message.split('\n')[0].slice(0, 160)))
   if (!live) await simulate(client)
@@ -104,13 +112,7 @@ async function run() {
   const mod = { exports: {} }
   new Function('require', 'module', outputFiles[0].text)(require, mod)
   mod.exports.registerUpdateIpc(() => win, async () => { saves++ }, client)
-  dialog.showMessageBox = async (owner, options) => {
-    assert.equal(owner, win)
-    assert.equal(options.cancelId, 1)
-    assert.equal(options.defaultId, 1)
-    assert.ok(options.message.includes(target))
-    return { response: ++prompts === 1 ? 1 : 0 }
-  }
+  dialog.showMessageBox = async () => { prompts++; return { response: 1 } }
   ipcMain.handle('monitor:snapshot', () => ({
     subscriptions: [], initialSyncingSubscriptionIds: [], recentItems: [], globalRecentItems: [], favorites: [],
     settings: { theme: 'porcelain', network: { mode: 'system' }, defaultIntervalMs: 1000,
@@ -151,7 +153,7 @@ async function run() {
     await capture('live')
     return
   }
-  await waitFor(() => contains('轮询任务数支持不限数量'), 'release notes')
+  await waitFor(() => contains('应用内更新支持静默安装'), 'release notes')
   assert.ok(await js('document.documentElement.scrollWidth <= innerWidth && document.querySelector(".software-update").scrollWidth <= document.querySelector(".software-update").clientWidth'))
   const offer = await js('window.mercariPulse.getUpdateState()')
   assert.equal(offer.version, target)
@@ -184,15 +186,16 @@ async function run() {
   await click('安装更新')
   await waitFor(opened, 'ready popup')
   assert.equal(requests, checks)
-  await click('安装并重启')
-  await waitFor(() => prompts === 1, 'cancel prompt')
   assert.equal(installs, 0)
   assert.equal(saves, 0)
   await capture('ready')
   await click('安装并重启')
-  await waitFor(() => installs === 1, 'intercepted installer')
+  await waitFor(() => installs === 1 && quits === 1, 'intercepted silent installer and quit')
+  assert.equal(prompts, 0)
   assert.equal(saves, 1)
-  console.log('Passed: secondary window denied, top-right popup, manual check, release selection, notes, postpone, background download, hash verification, page return, cancel, save and intercepted install', { current, target, requests, downloads, prompts, saves, installs })
+  assert.equal(command, client.installerPath)
+  assert.deepEqual(args, ['--updated', '/S', '--force-run', '/D=' + dirname(app.getPath('exe'))])
+  console.log('Passed: manual download and silent in-place restart', { current, target, requests, downloads, prompts, saves, installs, quits, args })
 }
 
 setTimeout(() => { console.error('Update smoke timed out'); app.exit(1) }, 90000).unref()
