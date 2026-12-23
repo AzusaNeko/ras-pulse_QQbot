@@ -7,4 +7,5 @@ release/
 Thumbs.db
 
 google-desktop.json
+google-oauth.json
 client_secret*.json

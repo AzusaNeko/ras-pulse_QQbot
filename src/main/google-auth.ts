@@ -1,30 +1,16 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import type { SecretStore } from './secret-store'
 import { GoogleDrive } from './google-drive'
+import { clientLoader, type DesktopClient } from './google-client'
 
 export const driveScope = 'https://www.googleapis.com/auth/drive.appdata'
 const certs = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'))
-const credentialPath = join(homedir(), '.config', 'mercari-pulse', 'google-desktop.json')
 const expired = 'Google 授权已失效，请重新登录并允许访问应用数据。'
-type Client = { client_id: string; client_secret: string }
 type Session = { sub: string; email: string; refresh: string; client: string }
 type Browser = (url: string) => Promise<void>
 const random = () => randomBytes(32).toString('base64url')
-
-async function loadClient(): Promise<Client> {
-  try {
-    const { installed } = JSON.parse((await readFile(credentialPath, 'utf8')).replace(/^\uFEFF/, ''))
-    const { client_id, client_secret } = installed
-    if (typeof client_id === 'string' && client_id.endsWith('.apps.googleusercontent.com') &&
-      typeof client_secret === 'string' && client_secret) return { client_id, client_secret }
-  } catch { /* Never log the contents of malformed credentials. */ }
-  throw new Error('请将 Google 桌面应用 OAuth 客户端 JSON 保存至 ' + credentialPath)
-}
 
 export async function authorize(clientId: string, open: Browser, signal: AbortSignal) {
   const state = random(), verifier = random(), nonce = random()
@@ -83,11 +69,11 @@ async function request(url: string, init: RequestInit) {
   throw new Error('无法连接 Google，请检查网络后重试。')
 }
 
-async function exchange(client: Client, grant: Record<string, string>) {
+async function exchange(client: DesktopClient, grant: Record<string, string>) {
   const tokens = await request('https://oauth2.googleapis.com/token', {
     method: 'POST', body: new URLSearchParams({ ...client, ...grant })
   })
-  if (tokens === null) throw new Error('Google 授权失败，请检查桌面客户端配置和测试用户。')
+  if (tokens === null) throw new Error('Google 授权失败。若应用仍在测试中，请联系发布者添加你的 Google 账号。')
   if (!tokens?.access_token || (tokens.scope && !tokens.scope.split(' ').includes(driveScope))) throw new Error(expired)
   return tokens
 }
@@ -104,7 +90,7 @@ async function identity(token: string, expected: string) {
 export class GoogleAccount {
   private loginController?: AbortController
   constructor(private readonly store: Pick<SecretStore, 'get' | 'set' | 'delete'>,
-    private readonly open: Browser, private readonly credentials = loadClient) {}
+    private readonly open: Browser, private readonly credentials = clientLoader()) {}
 
   private async read(): Promise<Session | undefined> {
     const value = await this.store.get('google')
@@ -150,7 +136,7 @@ export class GoogleAccount {
   async connect() {
     const session = await this.read()
     if (!session) throw new Error('请先在右上角登录 Google 账号。')
-    const client = await this.credentials()
+    const client = await this.credentials(session.client)
     if (session.client !== client.client_id) throw new Error('Google 客户端已更换，请重新登录。')
     const tokens = await exchange(client, { grant_type: 'refresh_token', refresh_token: session.refresh })
     const email = await identity(tokens.access_token, session.sub)

@@ -1,6 +1,6 @@
 {
   "name": "mercari-pulse",
-  "version": "5.0.2",
+  "version": "5.0.3",
   "private": true,
   "description": "Low-latency Mercari keyword monitor desktop app",
   "main": "out/main/index.js",
@@ -8,19 +8,23 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "npm run typecheck && electron-vite build",
-    "dist": "npm run build && electron-builder --win nsis --publish never",
+    "google:check": "node --experimental-strip-types scripts/google-oauth.mjs",
+    "dist": "npm run google:check && npm run build && electron-builder --win nsis --publish never",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
     "smoke:api": "node --experimental-strip-types scripts/smoke-api.ts",
     "smoke:catalog": "npm run build && electron scripts/smoke-catalog.cjs",
+    "smoke:google": "electron scripts/smoke-google.cjs",
     "smoke:update": "electron scripts/smoke-update.cjs",
     "smoke:preview": "npm run build && electron scripts/smoke-preview.cjs"
   },
   "build": {
     "appId": "com.mercari-pulse.desktop",
     "productName": "Mercari Pulse",
+    "beforePack": "./scripts/google-oauth.mjs",
+    "afterPack": "./scripts/google-oauth.mjs",
     "publish": {
       "provider": "github",
       "owner": "AzusaNeko",
@@ -54,6 +58,7 @@
     "react-dom": "^19.2.8"
   },
   "devDependencies": {
+    "@electron/asar": "3.4.1",
     "@tencent-connect/qqbot-nodejs": "^1.0.4",
     "@types/node": "^26.2.0",
     "@types/react": "^19.2.18",

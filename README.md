@@ -34,14 +34,16 @@ Ras Pulse 是一个面向日本二手交易平台的低延迟桌面关键词动�
 
 ### Google 账号与加密迁移
 
-[Google Cloud 配置、换机与故障处理](docs/google-drive.md)
+[Google 登录、换机与发布者配置说明](docs/google-drive.md)
+
+从 5.0.3 起，发布者在打包时统一配置 Google 桌面应用。安装版用户直接点击右上角「Google 登录」，在系统浏览器选择自己的账号并授权，无需申请客户端或放置 JSON。若 Google 项目处于测试状态，请先让发布者添加你的 Google 邮箱。
 
 本机监控和已有存档不依赖登录。配置迁移和云端备份需要联网。右上角可登录、切换或退出 Google 账号，切换时本机数据不变。点击「上传备份」并确认目标账号后才会上传配置。默认不包含收藏，可勾选一并备份。「从云端恢复」可选历史版本，预览后按下面的规则合并，收藏仅追加未收藏的商品。
 
 也可以只导出到本机，首次导出时会在 Google Drive 应用私有空间保存随机密钥。
 
 1. 在原电脑登录 Google，点击「新增监控」旁的「导入 / 导出」→「导出加密文件」。也可从「统一管理」打开。默认文件名为 `Mercari-关键词配置-YYYY-MM-DD.json`。
-2. 将文件复制到新电脑，配置同一个桌面客户端并登录同一 Google 账号，在「导入 / 导出」点击「导入并预览」。没有任务也能直接导入。仅接受版本 2 的加密文件或加密自动备份，旧版明文、完整存档 `state.json` 均不能导入。关键词上限 4 MiB、5000 项。
+2. 将文件复制到新电脑，安装同一发布者的版本并登录原来的 Google 账号，在「导入 / 导出」点击「导入并预览」。没有任务也能直接导入。仅接受版本 2 的加密文件或加密自动备份，旧版明文、完整存档 `state.json` 均不能导入。关键词上限 4 MiB、5000 项。
 3. 按「新增」「相同」「冲突」「无效」筛选检查。同名判断忽略大小写，文件中重复的关键词只处理第一条有效配置。相同项和无效项会跳过。冲突默认保留本机，可逐项对照差异并改为「采用导入」，也可批量选择。
 4. 点击「确认合并」才会写入。预览和结果都显示备份路径。备份失败时会停止合并。如果任务、顺序或高速配额已改变，请重新预览。可重新导入备份并选择要恢复的配置，合并后新增的任务仍会保留。
 
@@ -132,22 +134,24 @@ Ras Pulse 是一个面向日本二手交易平台的低延迟桌面关键词动�
 
 ## 开发与构建
 
-建议使用 Node.js 24 LTS，当前锁定的 Electron 工具要求 Node.js 22.12 或更高版本。
+打包建议使用 Node.js 24 LTS。打包钩子需要直接加载 TypeScript 模块。
 
 ```powershell
 npm install
 npm run dev
 ```
 
-检查与生产构建：
+本地开发和普通编译不需要 Google 凭据。制作安装包前，发布者按[配置说明](docs/google-drive.md)在打包机放好专用桌面客户端文件，再执行以下命令。
 
 ```powershell
 npm test
+npm run google:check
 npm run build
 npm run dist
+npm run smoke:google
 ```
 
-`npm run dist` 会在 `release` 目录生成 Windows NSIS 安装程序、`latest.yml` 和差分文件，默认仅在本地打包。
+`npm run dist` 会在 `release` 目录生成 Windows NSIS 安装程序、`latest.yml` 和差分文件，默认仅在本地打包。缺少有效桌面客户端配置时打包会停止。`npm run smoke:google` 在两个全新测试用户目录中读取包内配置，使用模拟 Google 响应验证登录、会话隔离和退出，不访问实际账号。
 
 ## 软件内手动更新
 
@@ -167,7 +171,7 @@ Windows 安装版在主窗口成功加载后自动检查本机更新缓存，不
 
 ### 准备 GitHub Release
 
-更新 `package.json` 和锁文件的版本号，执行 `npm test`、`npm run dist` 和 `npm run smoke:update`。最后一个命令使用隔离存档、本机回环下载和模拟发布记录，拦截实际安装。`npm run smoke:update -- --live-check` 只读检查 GitHub，不下载或安装。
+更新 `package.json` 和锁文件的版本号，执行 `npm test`、`npm run dist`、`npm run smoke:google` 和 `npm run smoke:update`。最后一个命令使用隔离存档、本机回环下载和模拟发布记录，拦截实际安装。`npm run smoke:update -- --live-check` 只读检查 GitHub，不下载或安装。
 
 发布时使用 `v` 加完整版本号作为标签，例如 `v5.0.0`。填写变更说明，将同一次构建的 `Mercari-Pulse-<版本号>-Setup.exe`、同名 `.exe.blockmap` 和 `latest.yml` 原样上传至同一 Release。不要把便携版写入该清单。预览版勾选 Pre-release，正式版设为 Latest。附件齐全后再公开，发布为草稿时客户端无法发现。旧发布没有更新清单时，应用会提示暂无可用清单。
 

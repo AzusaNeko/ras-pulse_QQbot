@@ -102,6 +102,7 @@ export function GooglePanel({ tasks, favorites }: { tasks: number; favorites: nu
         </> : <>
           <div className="google-storage">
             <h3><ShieldCheck /> 同一账号，跨电脑恢复</h3>
+            <p>将打开系统浏览器，请用自己的 Google 账号授权。换机恢复时请选择原来的账号。</p>
             <p>登录后可导出加密配置或手动备份到 Google Drive。密钥保存在此账号的应用私有空间，删除后原文件将无法解密。</p>
             <p>不登录也可继续使用本机监控，登录不会自动上传数据。</p>
           </div>

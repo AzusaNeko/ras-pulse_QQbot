@@ -9,7 +9,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 const { buildSync } = require('esbuild')
 
 const root = join(__dirname, '..')
-const release = join(root, 'release')
+const release = process.env.MERCARI_TEST_RELEASE_DIR || join(root, 'release')
 const resources = join(release, 'win-unpacked', 'resources')
 const asar = join(resources, 'app.asar')
 const cache = process.env.MERCARI_UPDATE_TEST_DIR || join(root, 'node_modules', '.cache')
@@ -21,7 +21,7 @@ app.disableHardwareAcceleration()
 console.log('Artifacts:', profile)
 const live = process.argv.includes('--live-check')
 const target = require(join(asar, 'package.json')).version
-const current = live ? target : '5.0.1'
+const current = live ? target : '5.0.2'
 const filename = 'Mercari-Pulse-' + target + '-Setup.exe'
 const file = join(release, filename)
 const yaml = fs.readFileSync(join(release, 'latest.yml'), 'utf8')
@@ -33,7 +33,7 @@ async function simulate(client) {
   const base = '/AzusaNeko/ras-pulse_QQbot/releases'
   const tag = 'v' + target
   const atom = '<feed><entry><title>' + tag + '</title><link href="https://github.com' + base +
-    '/tag/' + tag + '"/><content>&lt;p&gt;自动清理重复安装包，支持 Google 账号和云端备份。&lt;/p&gt;</content></entry></feed>'
+    '/tag/' + tag + '"/><content>&lt;p&gt;安装后可直接登录 Google 账号。&lt;/p&gt;</content></entry></feed>'
   const executor = client.httpExecutor
   executor.request = async options => {
     requests++
@@ -154,7 +154,7 @@ async function run() {
     await capture('live')
     return
   }
-  await waitFor(() => contains('自动清理重复安装包'), 'release notes')
+  await waitFor(() => contains('安装后可直接登录 Google 账号'), 'release notes')
   assert.ok(await js('document.documentElement.scrollWidth <= innerWidth && document.querySelector(".software-update").scrollWidth <= document.querySelector(".software-update").clientWidth'))
   const offer = await js('window.mercariPulse.getUpdateState()')
   assert.equal(offer.version, target)

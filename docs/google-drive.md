@@ -2,14 +2,24 @@
 
 不需要自建服务器。启动、查看本机数据和使用原有监控功能都不要求登录 Google。商品轮询仍须能连接 Mercari。只有导入、导出和云端备份需要访问 Google。
 
-## 首次配置 Google Cloud
+## 安装后登录
+
+从 5.0.3 起，安装版已经带有应用的桌面客户端配置。点右上角「Google 登录」→「使用 Google 账号登录」，在系统浏览器选择自己的账号，完成授权后返回应用。无需自行申请 Google Cloud 项目、配置 JSON 或使用发布者的账号。
+
+同一个安装包可供不同的人使用。每个人的 Google Drive 备份和加密文件绑定自己的账号。要在另一台电脑上恢复，安装同一发布者的版本并登录备份时使用的账号。不要复制登录会话文件。若多人共用同一个 Windows 用户，切换 Google 账号不会隔离已有的本地任务。
+
+如果 Google 提示应用仅限测试用户，请联系发布者把你的 Google 邮箱加入测试名单。Google Cloud 的测试状态与 GitHub 的正式版标记相互独立。
+
+## 发布者首次配置 Google Cloud
 
 1. 在 [Google Cloud](https://console.cloud.google.com/) 新建或选择专用项目。在 [API 库](https://console.cloud.google.com/apis/library/drive.googleapis.com) 启用 Google Drive API。
 2. 进入 [Google Auth Platform](https://console.cloud.google.com/auth/overview)。在 Branding 填写应用名、支持邮箱和开发者联系邮箱。个人 Gmail 选 External，先保留 Testing。在 Audience → Test users 添加准备登录的邮箱。只有限定本组织的 Workspace 应用才考虑 Internal。
 3. 在 Data Access 中添加并保存下表的权限。控制台可能用完整地址展示 email、profile。不要申请整个网盘的读写权限。
 4. 在 Clients → Create client 选择 **Desktop app（桌面应用）**，例如命名为 Mercari Pulse Desktop。创建后立即下载 JSON，保管原件。桌面客户端使用系统浏览器和临时的 `http://127.0.0.1:<端口>/` 回调，无需公网回调域名、Web 客户端、API Key 或服务账号。
-5. 将文件重命名为 `google-desktop.json`，保存到当前 Windows 用户的 `%USERPROFILE%\.config\mercari-pulse\`。确保文件没有重复的 .json 后缀。桌面凭据顶层包含 `installed`。应用在登录时读取文件，未配置时可继续使用本机功能。请勿将文件、授权码或令牌发到聊天、日志或版本库。
-6. 在另一台电脑上，用同一项目的同一份桌面客户端配置，保存在那台电脑当前用户的上述目录。两台电脑分别在右上角登录同一个 Google 账号。不复制浏览器会话、本机令牌或完整存档。
+5. 仅在打包电脑上，将下载的文件保存为 `%USERPROFILE%\.config\mercari-pulse\google-desktop.json`，顶层应包含 `installed`。也可通过打包进程的 `MERCARI_GOOGLE_CLIENT_FILE` 指定文件路径。请勿将文件、授权码或令牌发到聊天、日志或版本库。
+6. 执行 `npm run google:check` 检查格式，再运行 `npm run dist`。打包时只提取桌面客户端的 `client_id` 和 `client_secret`，写入主进程的安装归档。打包完成后校验归档并移除中间文件。新版本沿用打包电脑的同一份配置。格式检查不代表 Google 已开通相关 API 或已将用户加入测试名单。
+
+桌面应用属于公开客户端，安装包中的应用凭据可以被提取。只使用为本软件单独创建的桌面客户端，绝不能使用网站服务端密钥、服务账号或个人登录令牌。安装包不携带发布者的 Google 会话或备份密钥。参阅 [Google 桌面授权说明](https://developers.google.com/identity/protocols/oauth2/native-app)和 [OAuth 政策](https://developers.google.com/identity/protocols/oauth2/policies)。
 
 | 应用申请的权限 | 用途 |
 | --- | --- |
@@ -33,8 +43,9 @@ Google 的[同意屏幕配置](https://developers.google.com/workspace/guides/co
 
 ## 账号与异常处理
 
+- **从 5.0.2 升级**。若已登录的会话属于另一个客户端，软件只会用与会话匹配的旧本机配置刷新它。新登录使用安装包自带的客户端。旧客户端属于不同 Google Cloud 项目时，请先在原环境恢复并核对数据，再切换到新版客户端，重新备份。相同邮箱不保证可访问其他项目的应用数据。
 - **旧版本**。保留已有本机数据和旧文件。旧版明文、旧自动备份和完整存档不能证明归属，本版拒绝导入。可在仍保留本机数据的原电脑登录后重新导出。仅剩旧明文时没有直接导入通道。
 - **退出或换号**。退出清除本机保存的 Google 会话，保留浏览器登录状态、Google 授权、云端版本和本机任务。切换失败保留之前的会话。切换后需重新预览，重新选择是否包含收藏。不同账号共用本机数据，确认上传前应检查目标邮箱和本机内容。
-- **无法连接或授权失效**。确认网络可以访问 Google 登录、证书、用户信息和 Drive API。Google 请求独立于 Mercari 的代理选项。检查测试用户、Drive API、应用数据授权和客户端文件。重新登录后再预览。上传超时时先查看云端版本，以免重复上传。
+- **无法连接或授权失效**。确认网络可以访问 Google 登录、证书、用户信息和 Drive API。Google 请求独立于 Mercari 的代理选项。重新登录后再预览。若仍失败，请联系发布者检查测试用户、Drive API 和应用数据授权。上传超时时先查看云端版本，以免重复上传。
 - **密钥缺失**。先检查账号及客户端项目。不要清理 Google Drive 中的应用隐藏数据。删除密钥后，原加密文件和对应云端版本无法恢复。重新创建密钥只适用于新导出。本机数据仍在时可重新导出。
 - **保护范围**。主进程使用 PKCE、state、nonce 和经过签名验证的 Google 身份，按 [Google 的稳定标识 sub](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token) 绑定。刷新凭据通过 Electron [safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage) 加密保存。每次操作重新获取访问令牌并核对账号。随机 256 位密钥单独保存在该账号的 appDataFolder 中，加密文件采用 AES-256-GCM，认证数据包含版本、密钥编号与 sub。文件不包含解密密钥。此机制限制应用内的跨账号导入，无法阻止能访问本机数据或已授权账号的人主动复制、分享或重新导出内容。
