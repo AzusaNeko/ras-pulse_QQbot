@@ -5,7 +5,7 @@ import type { AppSettings, PreferencePatch, BarkTestResult, BulkSubscriptionPatc
 import { BarkSettingsManager } from './bark-settings'
 import { BarkNotifier } from './bark-notifier'
 import { MercariClient } from './mercari-client'
-import { themes } from '../shared/themes'
+import { resolveTheme, themes } from '../shared/themes'
 import { readShopsPage, SHOPS_PARTITION } from './shops-page'
 import { MercariNetwork } from './network'
 import type { NetworkSettings } from '../shared/network'
@@ -144,8 +144,9 @@ function showImageToast(item: MercariItem, settings: AppSettings, imageUrl: stri
   const url = escapeHtml(item.url)
   const thumbnail = imageUrl ? escapeHtml(imageUrl) : ''
   const updateSummary = isUpdated ? escapeHtml(item.updateSummary ?? '卖家编辑了商品信息') : ''
-  const { accent, tint } = themes[settings.theme] ?? themes.emerald
-  const light = settings.theme === 'porcelain'
+  const theme = resolveTheme(settings.theme)
+  const { accent, tint } = themes[theme]
+  const light = theme === 'porcelain'
   const html = `<!doctype html><html><head><meta charset="utf-8"><style>
     *{box-sizing:border-box}
     body{margin:0;font:13px "Segoe UI","Microsoft YaHei UI",sans-serif;color:${light ? '#1c2432' : '#f1f5f7'}}
@@ -214,7 +215,7 @@ function createWindow(): void {
     minWidth: 940,
     minHeight: 640,
     show: false,
-    backgroundColor: '#08110e',
+    backgroundColor: engine.settings().theme === 'porcelain' ? '#f5f6f8' : '#08110e',
     title: 'Mercari Pulse',
     autoHideMenuBar: true,
     webPreferences: {

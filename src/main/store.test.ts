@@ -11,6 +11,22 @@ afterEach(async () => {
 })
 
 describe('JsonStore', () => {
+  it('defaults to porcelain for new, missing or invalid themes and keeps saved choices', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mercari-pulse-store-'))
+    temporaryDirectories.push(directory)
+    const path = join(directory, 'state.json')
+    const store = new JsonStore(path)
+    expect((await store.load()).settings.theme).toBe('porcelain')
+    for (const theme of [undefined, 'retired', 'constructor', 'emerald', 'obsidian', 'porcelain']) {
+      await writeFile(path, JSON.stringify({ settings: { theme } }))
+      const state = await store.load()
+      const expected = theme === 'emerald' || theme === 'obsidian' ? theme : 'porcelain'
+      expect(state.settings.theme).toBe(expected)
+      await store.save(state)
+      expect((await store.load()).settings.theme).toBe(expected)
+    }
+  })
+
   it('upgrades old files and retains valid per-recipient versions across disk saves', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'mercari-pulse-store-'))
     temporaryDirectories.push(directory)

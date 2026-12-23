@@ -2,6 +2,7 @@ import type { DeliveryHistory } from './listing-delivery'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { defaultNetwork, validateNetwork } from '../shared/network'
+import { defaultTheme, resolveTheme } from '../shared/themes'
 import type { AppSettings, BarkDevice, BarkSettings, FavoriteItem, LogEntry, MercariItem, QQBotKeyword, Subscription } from '../shared/types'
 import { buildMercariItemUrl, isMercariShopsItem, MERCARI_SHOPS_ITEM_TYPE } from './mercari-item-url'
 
@@ -53,7 +54,7 @@ export const defaultState: PersistedState = {
     maxUltraFastSubscriptions: 1,
     maxFastSubscriptions: 1,
     subscriptionVisibleCount: 5,
-    theme: 'emerald',
+    theme: defaultTheme,
     qqBotEnabled: false,
     qqBotAppId: '',
     qqBotTargets: [],
@@ -275,7 +276,7 @@ export class JsonStore implements StateStore {
           maxUltraFastSubscriptions: normalizeSpeedQuota(parsed.settings?.maxUltraFastSubscriptions, defaultState.settings.maxUltraFastSubscriptions),
           maxFastSubscriptions: normalizeSpeedQuota(parsed.settings?.maxFastSubscriptions, defaultState.settings.maxFastSubscriptions),
           subscriptionVisibleCount: Math.max(1, Math.min(10, Number(parsed.settings?.subscriptionVisibleCount) || defaultState.settings.subscriptionVisibleCount)),
-          theme: ['emerald', 'sapphire', 'violet', 'rose', 'amber', 'obsidian', 'porcelain'].includes(parsed.settings?.theme ?? '') ? parsed.settings?.theme as AppSettings['theme'] : defaultState.settings.theme
+          theme: resolveTheme(parsed.settings?.theme)
         },
         subscriptions: (parsed.subscriptions ?? []).map((subscription) => ({
           ...subscription,

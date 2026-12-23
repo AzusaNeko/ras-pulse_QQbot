@@ -96,6 +96,7 @@ function setupIpc(registerKeywordIpc) {
   }
   registerKeywordIpc(engine, () => win)
   ipcMain.handle('monitor:snapshot', () => engine.snapshot())
+  ipcMain.handle('settings:update', (_, patch) => engine.updatePreferences(patch))
   ipcMain.handle('monitor:dismiss-item', (_, task, id) => engine.dismissRecentItem(task, id))
   ipcMain.handle('favorites:check', (_, id) => {
     checks.push(id)
@@ -108,6 +109,22 @@ function setupIpc(registerKeywordIpc) {
   const send = data => win.webContents.send('monitor:event', data)
   engine.on('snapshot', snapshot => send({ type: 'snapshot', snapshot }))
   engine.on('favoriteProgress', favoriteSnapshot => send({ type: 'favorite-progress', favoriteSnapshot }))
+}
+
+async function themes(store) {
+  const selected = '.theme-options button[aria-pressed=true]'
+  const scheme = () => js('getComputedStyle(document.querySelector(".app-shell")).colorScheme')
+  assert.equal(await scheme(), 'light')
+  await click('button[title="切换主题"]')
+  assert.ok(await has(selected, '极简白'))
+  for (const [name, theme, mode] of [['翡翠绿', 'emerald', 'dark'], ['极简白', 'porcelain', 'light']]) {
+    await click('.theme-options button', name)
+    await until(() => has(selected, name), name)
+    assert.equal(await scheme(), mode)
+    assert.equal((await store.load()).settings.theme, theme)
+  }
+  await click('dialog[aria-label="切换主题"] [aria-label="关闭"]')
+  console.log('Default light theme, switch to dark and save back to porcelain passed')
 }
 
 async function keywords(store) {
@@ -324,6 +341,7 @@ async function run() {
   console.log('Secondary window rejected as expected')
   await win.loadFile(join(root, 'out/renderer/index.html'))
   await until(() => js('!!document.querySelector(\'button[title="统一管理"]\')'), 'dashboard')
+  await themes(store)
   await keywords(store)
   await sharedListings(state)
   await favorites(state)

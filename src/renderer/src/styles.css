@@ -3,7 +3,7 @@
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-  background: #12191b;
+  background: #f5f6f8;
 }
 * { box-sizing: border-box; }
 body, h1, h2, h3, p { margin: 0; }
@@ -26,7 +26,7 @@ h1,h2,h3,strong,b { font-weight: 600; }
 ::-webkit-scrollbar { width: 7px; height: 7px; }
 ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 32%, transparent); border-radius: 8px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
-.loading { display: grid; place-content: center; justify-items: center; height: 100vh; color: #d5ede7; gap: 16px; }
+.loading { display: grid; place-content: center; justify-items: center; height: 100vh; color: #1c2432; gap: 16px; }
 .app-shell {
   color-scheme: dark;
   --page: color-mix(in srgb, var(--tint) 28%, #0b0f14);

@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties, type JSX } from 'react'
-import { themeColors } from '../../shared/themes'
+import { resolveTheme, themeColors } from '../../shared/themes'
 import { createPortal } from 'react-dom'
 import {
   Activity,
@@ -152,9 +152,10 @@ export function App(): JSX.Element {
     return () => clearInterval(timer)
   }, [])
 
+  const theme = resolveTheme(snapshot?.settings.theme)
   useEffect(() => {
-    document.body.dataset.theme = snapshot?.settings.theme ?? 'emerald'
-  }, [snapshot?.settings.theme])
+    document.body.dataset.theme = theme
+  }, [theme])
 
   useEffect(() => {
     if (!notice) return
@@ -201,7 +202,7 @@ export function App(): JSX.Element {
   )
   const dialog = document.querySelector('dialog[open]')
   return (
-    <div className={`app-shell theme-${settings.theme}`} style={themeColors(settings.theme) as CSSProperties}>
+    <div className={`app-shell theme-${theme}`} style={themeColors(theme) as CSSProperties}>
       <div className="topbar">
         <div className="brand">
           <svg viewBox="0 0 36 36" fill="none" aria-hidden="true">
@@ -290,7 +291,7 @@ export function App(): JSX.Element {
       {showThemes && (
         <Modal title="切换主题" onClose={() => setShowThemes(false)}>
           <ThemePicker
-            value={settings.theme}
+            value={theme}
             onChange={(theme) => void action(window.mercariPulse.updateSettings({ theme }))}
           />
         </Modal>
