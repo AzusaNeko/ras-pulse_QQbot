@@ -20,7 +20,7 @@ export class QQBotNotifier {
   constructor(
     private readonly secrets: Pick<SecretStore, 'get'>,
     private readonly onTargetDiscovered: (target: QQBotTarget) => Promise<void>,
-    private readonly onMessageReceived: (target: QQBotTarget, content: string) => Promise<string | undefined>,
+    private readonly onMessageReceived: (target: QQBotTarget, content: string, messageId: string) => Promise<string | undefined>,
     private readonly onDiagnostic?: (level: LogLevel, message: string) => void,
     private readonly imageFetch: ImageFetch = (url, init) => fetch(url, init)
   ) {}
@@ -39,8 +39,12 @@ export class QQBotNotifier {
     this.stop()
     const client = this.getClient(bot.appId, secret)
     this.receivingKey = key
-    client.on('ready', () => console.info('QQ 机器人服务已连接'))
-    client.on('error', (error) => console.error(`QQ 机器人服务异常：${error.message}`))
+    const ready = () => { if (this.client === client) this.onDiagnostic?.('info', '已连接') }
+    client.on('ready', ready)
+    client.on('resumed', ready)
+    client.on('error', () => {
+      if (this.client === client) this.onDiagnostic?.('error', '连接异常，请检查网络与凭据')
+    })
     client.on('message', async (_context, message) => {
       if (this.client !== client) return
       const target = message.replyTarget
@@ -57,12 +61,15 @@ export class QQBotNotifier {
         keywords: []
       }
       await this.onTargetDiscovered(discoveredTarget)
-      const response = await this.onMessageReceived(discoveredTarget, message.content)
-      if (response) await client.sendText(target, response)
+      if (this.client !== client) return
+      const response = await this.onMessageReceived(discoveredTarget, message.content, message.messageId || target.msgId || '')
+      if (response && this.client === client) await client.sendText(target, response)
     })
-    void client.start().catch((error) => {
-      if (this.client === client) this.receivingKey = ''
-      console.error(`QQ 机器人连接失败：${error instanceof Error ? error.message : String(error)}`)
+    void client.start().catch(() => {
+      if (this.client === client) {
+        this.stop()
+        this.onDiagnostic?.('error', '连接失败，请检查 AppID、密钥与网络')
+      }
     })
   }
 
@@ -86,7 +93,7 @@ export class QQBotNotifier {
       scope: target.type,
       targetId: target.targetId.trim()
     }, content)))
-    if (isSupportedMercariImageUrl(item.thumbnail)) {
+    if (this.client === client && isSupportedMercariImageUrl(item.thumbnail)) {
       void this.sendImageInBackground(client, targets, item.thumbnail)
     }
     return this.summarizeOutcomes(outcomes, targets)
@@ -110,14 +117,15 @@ export class QQBotNotifier {
   private async sendImageInBackground(client: QQBot, targets: QQBotTarget[], imageUrl: string): Promise<void> {
     try {
       const image = await this.fetchProductImage(imageUrl)
+      if (this.client !== client) return
       const outcomes = await Promise.allSettled(targets.map((target) => client.sendImage({
         scope: target.type,
         targetId: target.targetId.trim()
       }, { buffer: image })))
       const failed = outcomes.filter((outcome) => outcome.status === 'rejected').length
-      if (failed) console.warn(`QQ 商品图片发送失败：${failed}/${targets.length} 个目标`)
-    } catch (error) {
-      console.warn(`QQ 商品图片加载失败，已保留文字提醒：${error instanceof Error ? error.message : String(error)}`)
+      if (failed) this.onDiagnostic?.('warn', '商品图片发送失败')
+    } catch {
+      this.onDiagnostic?.('warn', '商品图片加载失败')
     }
   }
 
@@ -140,7 +148,7 @@ export class QQBotNotifier {
   async sendTest(bot: QQBotAccount, item?: MercariItem): Promise<QQDeliveryResult> {
     const content = item
       ? `【测试推送】\n${this.formatItem(item)}`
-      : '【Ras Pulse 测试推送】\nQQ 机器人连接正常。后续检测到日本二手商品上新时，会在这里提醒你。'
+      : '【Mercari Pulse 测试推送】\nQQ 机器人连接正常。后续检测到日本二手商品上新时，会在这里提醒你。'
     return this.sendText(content, bot)
   }
 
@@ -165,7 +173,7 @@ export class QQBotNotifier {
     let updated = 0
     for (const scope of ['c2c', 'group'] as const) {
       const targetIds = [...new Set(bot.targets
-        .filter((target) => target.enabled && target.type === scope && Boolean(target.targetId.trim()))
+        .filter((target) => target.enabled && target.type === scope && Boolean(target.targetId.trim() && target.label.trim()))
         .map((target) => target.targetId.trim()))].slice(0, 20)
       // Specific panels work for the actual QQ recipients and avoid the platform's
       // separate quota for an all-user/all-group global panel.
@@ -228,7 +236,7 @@ export class QQBotNotifier {
 
   private summarizeOutcomes(outcomes: PromiseSettledResult<unknown>[], targets: QQBotTarget[]): QQDeliveryResult {
     const failedTargets = outcomes.flatMap((outcome, index) => outcome.status === 'rejected' ? [targets[index]] : [])
-    for (const target of failedTargets) console.warn(`QQ 推送失败：${this.targetName(target)}`)
+    if (failedTargets.length) this.onDiagnostic?.('warn', '部分消息发送失败，请检查目标与额度')
     return { delivered: outcomes.length - failedTargets.length, failed: failedTargets.length }
   }
 
@@ -239,9 +247,9 @@ export class QQBotNotifier {
         appId,
         appSecret: secret,
         logger: {
-          debug: (message) => this.logDiagnostic('debug', message),
-          info: (message) => this.logDiagnostic('info', message),
-          error: (message) => this.logDiagnostic('error', message)
+          // SDK diagnostics contain account IDs, token URLs and message bodies.
+          info: () => {},
+          error: () => this.onDiagnostic?.('error', '服务异常，请检查网络、凭据和开放平台权限')
         }
       })
       this.clientKey = key
@@ -254,15 +262,6 @@ export class QQBotNotifier {
     const secret = await this.secrets.get(bot.id)
     if (!secret) throw new Error('请填写并保存 QQ AppSecret')
     return secret
-  }
-
-  private logDiagnostic(level: LogLevel, message: string): void {
-    console[level === 'debug' ? 'info' : level](message)
-    this.onDiagnostic?.(level, message)
-  }
-
-  private targetName(target: QQBotTarget): string {
-    return target.label || `${target.type === 'group' ? '群聊' : '私聊'} ${target.targetId}`
   }
 
   private detectNickname(message: { senderName?: string; raw?: unknown }): string | undefined {

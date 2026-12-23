@@ -62,6 +62,7 @@ export const defaultState: PersistedState = {
     subscriptionVisibleCount: 5,
     theme: defaultTheme,
     priceDisplay: defaultPriceDisplay,
+    qqFeatureEnabled: false,
     qqBotEnabled: false,
     qqBotAppId: '',
     qqBotTargets: [],
@@ -119,7 +120,7 @@ function normalizeQQBots(settings: Partial<AppSettings> | undefined): AppSetting
       const botId = bot.id
       return [{
         id: botId,
-        enabled: Boolean(bot.enabled),
+        enabled: bot.enabled === true,
         appId: typeof bot.appId === 'string' ? bot.appId.trim() : '',
         targets: Array.isArray(bot.targets) ? bot.targets.map((target) => ({
           ...target,
@@ -284,6 +285,7 @@ export class JsonStore implements StateStore {
           qqBotTargets: (parsed.settings?.qqBotTargets ?? []).map((target) => ({ ...target, botId: target.botId ?? 'legacy-default', keywords: normalizeQQKeywords(target.keywords) })),
           qqCommandPanelIds: parsed.settings?.qqCommandPanelIds ?? {},
           qqCommandPanelAppId: parsed.settings?.qqCommandPanelAppId ?? '',
+          qqFeatureEnabled: parsed.settings?.qqFeatureEnabled === true,
           qqBots: normalizeQQBots(parsed.settings),
           bark: normalizeBarkSettings(parsed.settings),
           maxUltraFastSubscriptions: normalizeSpeedQuota(parsed.settings?.maxUltraFastSubscriptions, defaultState.settings.maxUltraFastSubscriptions),

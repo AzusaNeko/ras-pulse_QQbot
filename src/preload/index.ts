@@ -3,6 +3,14 @@ import type { AppUpdateState, UpdateAction } from '../shared/app-update'
 import type { NetworkSettings } from '../shared/network'
 import type { PreferencePatch, BulkSubscriptionPatch, MercariItem, MonitorEvent, NewSubscription, SaveBarkConfigInput, Subscription } from '../shared/types'
 
+contextBridge.exposeInMainWorld('qqBots', {
+  toggle: enabled => ipcRenderer.invoke('qq:toggle', enabled),
+  config: () => ipcRenderer.invoke('qq:config'),
+  edit: edit => ipcRenderer.invoke('qq:edit', edit),
+  test: id => ipcRenderer.invoke('qq:test', id),
+  panels: id => ipcRenderer.invoke('qq:panels', id)
+} satisfies import('../shared/types').QQApi)
+
 contextBridge.exposeInMainWorld('mercariPulse', {
   getAppVersion: () => ipcRenderer.invoke('app:get-version'),
   getExchangeRate: (manual = false) => ipcRenderer.invoke('exchange:read', manual),

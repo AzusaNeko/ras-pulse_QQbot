@@ -17,6 +17,7 @@ import type { KeywordResult } from '../shared/keyword-config'
 import { exportKeywords, prepareMerge, previewKeywords, stageKeywords } from './keyword-config'
 import type { BackupCipher, BackupData } from './google-backup'
 import { fingerprint, stageSync, type SyncCheckpoint } from './sync-config'
+import { retireQQSubscriptions, stageWithLocalQQTasks } from './qq-local-tasks'
 import { backupKeywords } from './keyword-files'
 import { isPriceDisplay } from '../shared/exchange-rate'
 
@@ -36,12 +37,17 @@ const MAX_LOG_ENTRIES = 500
 /** Wait long enough for Mercari's rate-limit window to clear before retrying. */
 const ACCESS_BLOCK_COOLDOWN_MS = 15 * 60_000
 
+function loggedKeyword(task: Subscription) {
+  return task.qqLocal ? '本机关键词' : task.keyword
+}
+
 function clampInitialDisplayCount(value?: number): number {
   return Math.min(5, Math.max(1, Math.trunc(value ?? 2)))
 }
 
 export interface EngineEvents {
   configChanged: []
+  qqRemoved: [keyword?: string, recipients?: QQBotAccount[]]
   snapshot: [AppSnapshot]
   progress: [Subscription]
   newItem: [MercariItem]
@@ -137,7 +143,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     await this.store.save(this.state)
   }
 
-  // Keep legacy QQ accounts and bindings on disk, outside the active UI and delivery plan.
+  // Account details are available only through the gated local QQ service.
   private activeSettings(): AppSettings {
     return { ...this.state.settings, qqBots: [], qqBotEnabled: false, qqBotAppId: '', qqBotTargets: [],
       qqCommandPanelIds: {}, qqCommandPanelAppId: '' }
@@ -158,7 +164,8 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   }
 
   exportKeywordConfig() {
-    return { contents: exportKeywords(this.state.subscriptions), count: this.state.subscriptions.length }
+    const tasks = this.state.subscriptions.filter(task => !task.qqLocal)
+    return { contents: exportKeywords(tasks), count: tasks.length }
   }
 
   backupData(includeFavorites: boolean) {
@@ -169,7 +176,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   get syncCheckpoint() { return this.state.googleSync }
 
   syncFingerprint(include: boolean) {
-    return fingerprint(this.state.subscriptions, include ? this.state.favorites : undefined)
+    return fingerprint(this.state.subscriptions.filter(task => !task.qqLocal), include ? this.state.favorites : undefined)
   }
 
   async configureSync(checkpoint?: SyncCheckpoint) {
@@ -186,9 +193,14 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     while (this.configWrite) await this.configWrite
     if (this.stopped || this.state.googleSync?.owner !== checkpoint.owner ||
         expected !== JSON.stringify(this.syncFingerprint(checkpoint.include))) return false
-    const staged = stageSync(this.state, data, checkpoint)
+    const staged = this.state.subscriptions.some(task => task.qqLocal)
+      ? stageWithLocalQQTasks(this.state, data, checkpoint)
+      : stageSync(this.state, data, checkpoint)
+    staged.next.settings = retireQQSubscriptions(staged.next.settings, staged.removed).settings
     const write = this.store.save(staged.next).then(() => {
       staged.publish()
+      this.state.settings = staged.next.settings
+      if (staged.removed.length) this.emit('qqRemoved')
       for (const { id } of staged.removed) {
         this.running.get(id)?.abort()
         clearTimeout(this.timers.get(id))
@@ -241,7 +253,11 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     if (!edits.size && !favorites?.length) return result
     const backup = cipher.seal(this.backupData(!!favorites))
     const write = backupKeywords(backupPath, backup).then(async () => {
+      const adopted = this.state.subscriptions.filter(task => task.qqLocal && edits.has(task.keyword))
       const staged = stageKeywords(this.state, edits)
+      for (const task of staged.next.subscriptions) {
+        if (adopted.some(old => old.id === task.id)) delete task.qqLocal
+      }
       if (favorites) staged.next.favorites = [...this.state.favorites, ...favorites]
       try {
         await this.store.save(staged.next)
@@ -249,6 +265,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
         throw new Error(`存档写入失败，未合并任务。备份已保存至 ${backupPath}`, { cause: error })
       }
       staged.publish()
+      for (const task of adopted) delete task.qqLocal
       if (favorites) this.state.favorites.push(...favorites)
       for (const id of staged.reset) {
         this.pendingOffline.delete(id)
@@ -325,7 +342,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
       this.state.baselineReadyBySubscription[id] = false
       delete this.state.pendingBaselineImages[id]
       // Keep seen IDs across modes even when the first page temporarily omits them.
-      this.recordLog('info', subscription.keyword + ' 切换至' + modeNames[mode.searchMode] + '，重新同步初始结果')
+      this.recordLog('info', loggedKeyword(subscription) + ' 切换至' + modeNames[mode.searchMode] + '，重新同步初始结果')
     }
     Object.assign(subscription, patch, {
       ...mode,
@@ -340,7 +357,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
         (item) => item.subscriptionId !== id || !matchesExcludeKeyword(item.name, subscription.excludeKeyword)
       )
     }
-    this.recordLog('info', `已更新关键词监控：${subscription.keyword}。`)
+    this.recordLog('info', `已更新关键词监控：${loggedKeyword(subscription)}。`)
     await this.persistAndEmit()
     this.emit('configChanged')
     this.schedule(id, 20)
@@ -389,6 +406,8 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   async remove(id: string, removeRelatedItems = false): Promise<AppSnapshot> {
     while (this.configWrite) await this.configWrite
     const removed = this.requireSubscription(id)
+    const { settings, recipients } = retireQQSubscriptions(this.state.settings, [removed])
+    this.state.settings = settings
     this.running.get(id)?.abort()
     this.pendingOffline.delete(id)
     this.state.subscriptions = this.state.subscriptions.filter((item) => item.id !== id)
@@ -406,8 +425,9 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     const timer = this.timers.get(id)
     if (timer) clearTimeout(timer)
     this.timers.delete(id)
-    this.recordLog('info', `已取消关键词监控：${removed.keyword}${removeRelatedItems ? '，并清理关联商品动态。' : '。'}`)
+    this.recordLog('info', `已取消关键词监控：${loggedKeyword(removed)}${removeRelatedItems ? '，并清理关联商品动态。' : '。'}`)
     await this.persistAndEmit()
+    this.emit('qqRemoved', removed.keyword, recipients)
     this.emit('configChanged')
     return this.snapshot()
   }
@@ -456,24 +476,58 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     return this.updateSettings(patch)
   }
 
-  async saveQQBot(bot: QQBotAccount): Promise<void> {
+  async setQQFeature(enabled: boolean): Promise<AppSnapshot> {
     while (this.configWrite) await this.configWrite
-    const accounts = [...this.state.settings.qqBots]
-    const index = accounts.findIndex(entry => entry.id === bot.id)
-    if (index < 0) accounts.push(bot)
-    else accounts[index] = bot
-    await this.updateSettings({ qqBots: accounts })
+    if (this.state.settings.qqFeatureEnabled !== enabled) {
+      // Never inherit consent from a legacy archive or a previous activation.
+      const qqBots = this.state.settings.qqBots.map(bot => ({ ...bot, enabled: false }))
+      await this.commitSettings({ qqFeatureEnabled: enabled, qqBots, qqBotEnabled: false })
+    }
+    return this.snapshot()
   }
 
-  async subscribeQQ(target: QQBotTarget, entry: QQBotKeyword): Promise<boolean> {
+  async removeQQBot(id: string, valid: () => boolean) {
     while (this.configWrite) await this.configWrite
+    if (!valid()) throw new Error('QQ 连接已关闭')
+    const qqBots = this.state.settings.qqBots.filter(bot => bot.id !== id)
+    await this.commitSettings(id === 'legacy-default' ? {
+      qqBots, qqBotTargets: [], qqBotAppId: '', qqBotEnabled: false, qqCommandPanelAppId: '', qqCommandPanelIds: {}
+    } : { qqBots })
+  }
+
+  async saveQQBot(bot: QQBotAccount, valid?: () => boolean): Promise<void> {
+    while (this.configWrite) await this.configWrite
+    if (valid && !valid()) throw new Error('QQ 连接已关闭')
+    const accounts = [...this.state.settings.qqBots]
+    const index = accounts.findIndex(entry => entry.id === bot.id)
+    // Only subscribeQQ can add a subscription through the service. A delayed
+    // credentials, panel or label write must not restore a deleted task.
+    if (valid && index >= 0) {
+      const current = new Map(accounts[index].targets.map(t => [t.id, new Set(t.keywords.map(k => k.keyword))]))
+      for (const target of bot.targets) {
+        target.keywords = target.keywords.filter(k => current.get(target.id)?.has(k.keyword))
+      }
+    }
+    if (index < 0) accounts.push(bot)
+    else accounts[index] = bot
+    await this.commitSettings({ qqBots: accounts })
+  }
+
+  async subscribeQQ(target: QQBotTarget, entry: QQBotKeyword, valid = () => true, replaceExclusions = false): Promise<boolean> {
+    while (this.configWrite) await this.configWrite
+    if (!valid()) throw new Error('QQ 连接已关闭')
     const qqBots = structuredClone(this.state.settings.qqBots)
-    const recipient = qqBots.find(bot => bot.id === target.botId)?.targets.find(row => row.id === target.id)
+    const recipient = qqBots.find(bot => bot.id === target.botId)?.targets.find(row => row.type === target.type && row.targetId.trim() === target.targetId.trim())
     if (!recipient?.label.trim()) throw new Error('QQ 订阅目标不存在或尚未绑定')
     const matches = (row: { keyword: string }) => row.keyword.toLowerCase() === entry.keyword.toLowerCase()
-    const subscribed = recipient.keywords.some(matches)
+    const subscribed = recipient.keywords.find(matches)
     const task = this.state.subscriptions.some(matches) ? undefined : this.makeSubscription({ keyword: entry.keyword })
-    if (!task && subscribed) return false
+    if (task) {
+      task.qqLocal = true
+      exportKeywords([task])
+    }
+    if (!task && subscribed && !replaceExclusions) return false
+    if (subscribed && replaceExclusions) subscribed.excludeKeywords = entry.excludeKeywords
     if (!subscribed) recipient.keywords.push(entry)
     await this.commitSettings({ qqBots }, task)
     return true
@@ -532,7 +586,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     delete this.state.pendingBaselineImages[id]
     this.baselineEmptyAttempts.delete(id)
     this.baselineRetryAt.delete(id)
-    this.recordLog('info', `开始追加同步初始结果：${subscription.keyword}。`)
+    this.recordLog('info', `开始追加同步初始结果：${loggedKeyword(subscription)}。`)
     await this.persistAndEmit()
     await this.check(id, true)
     return this.snapshot()
@@ -617,7 +671,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
           this.state.baselineReadyBySubscription[id] = true
           this.baselineEmptyAttempts.delete(id)
           this.baselineRetryAt.delete(id)
-          this.recordLog('info', subscription.keyword + ' 分类已同步，暂无符合条件的商品。')
+          this.recordLog('info', loggedKeyword(subscription) + ' 分类已同步，暂无符合条件的商品。')
         } else {
           await this.retryMissingBaseline(id, subscription, items, !prior || manual, signal)
         }
@@ -694,9 +748,10 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
         this.state.recentItems = this.retainRecentItems(recent)
         accepted.add(item)
         if (item.discoveryType === 'offline' || item.discoveryType === 'baseline') return
-        const plan = planListing(this.state.listingDeliveries, item, this.activeSettings(), subscription.windowsNotificationsEnabled)
+        const plan = planListing(this.state.listingDeliveries, item,
+          this.state.settings.qqFeatureEnabled ? this.state.settings : this.activeSettings(), subscription.windowsNotificationsEnabled)
         if (plan.announce) {
-          this.recordLog('info', `${item.discoveryType === 'new' ? '发现上新' : '旧商品更新'}：${subscription.keyword} · ${item.name}${item.updateSummary ? '（' + item.updateSummary + '）' : ''}`)
+          this.recordLog('info', `${item.discoveryType === 'new' ? '发现上新' : '旧商品更新'}：${loggedKeyword(subscription)} · ${item.name}${item.updateSummary ? '（' + item.updateSummary + '）' : ''}`)
           if (item.timing) item.timing.alertAt = Date.now()
           this.emit('newItem', item)
         }
@@ -707,7 +762,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
       if (signal.aborted) return
       if (startup) {
         this.startupResyncPending.delete(id)
-        this.recordLog('info', `启动同步完成：${subscription.keyword}，已补充 ${accepted.size} 条离线期间上新（不发送通知）。`)
+        this.recordLog('info', `启动同步完成：${loggedKeyword(subscription)}，已补充 ${accepted.size} 条离线期间上新（不发送通知）。`)
       }
       if (!offline.size) this.pendingOffline.delete(id)
       const nextSeen = [...new Set([...items.filter(item => seen.has(item.id)).map(item => item.id), ...seen])].slice(0, MAX_SEEN_IDS)
@@ -736,7 +791,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
       } else {
         subscription.error = message
       }
-      this.recordLog(subscription.consecutiveErrors >= 5 ? 'error' : 'warn', `监控检查失败：${subscription.keyword} · ${subscription.error}`)
+      this.recordLog(subscription.consecutiveErrors >= 5 ? 'error' : 'warn', `监控检查失败：${loggedKeyword(subscription)} · ${subscription.qqLocal ? '请在任务中查看错误详情' : subscription.error}`)
     } finally {
       if (signal.aborted && subscription.status === 'checking') {
         subscription.status = subscription.enabled ? 'watching' : 'paused'
@@ -768,7 +823,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
       if (!subscription.enabled || subscription.status !== 'watching' || this.running.has(subscription.id)) continue
       const grace = Math.max(STALLED_CHECK_GRACE_MS, subscription.intervalMs * 3)
       if (subscription.lastCheckedAt && now - subscription.lastCheckedAt > grace) {
-        console.warn(`监控任务长时间未检查，正在恢复定时器：${subscription.keyword}`)
+        console.warn(`监控任务长时间未检查，正在恢复定时器：${loggedKeyword(subscription)}`)
         this.schedule(subscription.id, 0)
       }
     }
@@ -854,10 +909,10 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
         this.state.baselineReadyBySubscription[id] = true
         this.baselineEmptyAttempts.delete(id)
         this.baselineRetryAt.delete(id)
-        this.recordLog('info', `初始同步结束：${subscription.keyword} 连续 ${attempts} 次未返回商品。`)
+        this.recordLog('info', `初始同步结束：${loggedKeyword(subscription)} 连续 ${attempts} 次未返回商品。`)
       } else {
         this.baselineRetryAt.set(id, Date.now() + EMPTY_BASELINE_RETRY_DELAY_MS)
-        this.recordLog('info', `初始同步等待重试：${subscription.keyword} 本次未返回商品（${attempts}/${MAX_EMPTY_BASELINE_ATTEMPTS}）。`)
+        this.recordLog('info', `初始同步等待重试：${loggedKeyword(subscription)} 本次未返回商品（${attempts}/${MAX_EMPTY_BASELINE_ATTEMPTS}）。`)
       }
       return
     }
@@ -879,7 +934,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
       this.state.pendingBaselineImages[id] = pending.map(item => item.id)
       this.baselineRetryAt.set(id, Date.now() + BASELINE_RETRY_DELAY_MS)
     }
-    this.recordLog('info', `已建立首次基线：${subscription.keyword}，搜索返回 ${items.length} 条，新增 ${appendedItems.length} 条初始商品。`)
+    this.recordLog('info', `已建立首次基线：${loggedKeyword(subscription)}，搜索返回 ${items.length} 条，新增 ${appendedItems.length} 条初始商品。`)
   }
 
   private recordObservedUpdates(subscriptionId: string, items: MercariItem[], seenIds: string[]): void {
