@@ -8,11 +8,19 @@ type Incoming = Extract<QQEvent, { type: 'message' }>
 export class QQConnection {
   private port?: QQPort
   private closed = false
+  private loaded = false
+  private backlog: Array<{ item: MercariItem; bot: QQBotAccount }> = []
+
   private seq = 0
   private pending = new Map<number, (result?: Outcome) => void>()
   status = '连接中'
+  get stopped() { return this.closed }
 
-  constructor(private readonly changed: () => void, private readonly incoming: (message: Incoming) => Promise<string | undefined>) {}
+  constructor(
+    private readonly changed: () => void,
+    private readonly incoming: (message: Incoming) => Promise<string | undefined>,
+    private readonly current?: () => QQBotAccount
+  ) {}
 
   async start(bot: QQBotAccount, read: () => Promise<string | undefined>, launch: () => QQPort) {
     try {
@@ -30,7 +38,14 @@ export class QQConnection {
         if (this.closed) return
         switch (event.type) {
           case 'loaded':
+            if (this.loaded) return
             port.postMessage({ type: 'start', bot: { ...bot, targets: [] }, secret })
+            this.loaded = true
+            for (const listing of this.backlog.splice(0)) {
+              const account = this.current?.() ?? listing.bot
+              const ids = new Set(listing.bot.targets.map(t => t.id))
+              this.deliver(listing.item, { ...account, targets: account.targets.filter(t => ids.has(t.id)) })
+            }
             break
           case 'message':
             void this.incoming(event).catch(() => '处理失败，请稍后重试').then(text => {
@@ -45,6 +60,8 @@ export class QQConnection {
         }
       })
     } catch {
+      if (this.closed) return
+      this.stop()
       this.update('连接失败，请检查本机加密存储并重新保存密钥')
     }
   }
@@ -56,12 +73,23 @@ export class QQConnection {
 
   stop() {
     this.closed = true
+    this.backlog = []
     this.port?.kill()
     this.port = undefined
     for (const finish of this.pending.values()) finish()
   }
 
+  removed(keyword: string, bot: QQBotAccount) {
+    this.backlog = this.backlog.filter(row => row.item.keyword.toLowerCase() !== keyword.toLowerCase())
+    if (this.loaded) this.port?.postMessage({ type: 'removed', keyword, bot })
+  }
+
   deliver(item: MercariItem, bot: QQBotAccount) {
+    if (this.closed) return
+    if (!this.loaded) {
+      this.backlog.push({ item, bot })
+      return
+    }
     this.port?.postMessage({ type: 'item', item, bot })
   }
 

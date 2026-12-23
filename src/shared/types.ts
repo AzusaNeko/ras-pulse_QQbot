@@ -219,7 +219,7 @@ export type QQEdit =
   | { kind: 'account'; id?: string; appId: string; appSecret?: string }
   | { kind: 'enable'; id: string; enabled: boolean }
   | { kind: 'delete'; id: string }
-  | { kind: 'target'; id: string; type: QQBotTargetType; targetId: string; label: string; enabled: boolean }
+  | { kind: 'target'; id: string; target?: string; type: QQBotTargetType; targetId: string; label: string; enabled: boolean }
   | { kind: 'removeTarget'; id: string; target: string }
   | { kind: 'subscribe'; id: string; target: string; keyword: string; excludeKeywords: string[] }
   | { kind: 'unsubscribe'; id: string; target: string; keyword: string }

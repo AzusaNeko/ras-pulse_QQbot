@@ -4,6 +4,7 @@ import type { QQDeliveryResult } from './qq-bot-notifier'
 export type QQRequest =
   | { type: 'start'; bot: QQBotAccount; secret: string }
   | { type: 'reply'; seq: number; text?: string }
+  | { type: 'removed'; bot: QQBotAccount; keyword: string }
   | { type: 'item'; bot: QQBotAccount; item: MercariItem }
   | { type: 'test' | 'panels'; bot: QQBotAccount; seq: number }
 

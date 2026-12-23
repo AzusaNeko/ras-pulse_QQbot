@@ -173,7 +173,7 @@ export class QQBotNotifier {
     let updated = 0
     for (const scope of ['c2c', 'group'] as const) {
       const targetIds = [...new Set(bot.targets
-        .filter((target) => target.enabled && target.type === scope && Boolean(target.targetId.trim()))
+        .filter((target) => target.enabled && target.type === scope && Boolean(target.targetId.trim() && target.label.trim()))
         .map((target) => target.targetId.trim()))].slice(0, 20)
       // Specific panels work for the actual QQ recipients and avoid the platform's
       // separate quota for an all-user/all-group global panel.

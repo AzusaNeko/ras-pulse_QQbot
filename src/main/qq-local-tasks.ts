@@ -1,7 +1,28 @@
+import type { AppSettings, QQBotAccount, QQBotTarget, Subscription } from '../shared/types'
 import type { PersistedState } from './store'
 import type { BackupData } from './google-backup'
 import { project, serializeKeywords, syncKeywords } from './keyword-config'
 import { fingerprint, stageSync, type SyncCheckpoint } from './sync-config'
+
+// Explicit task deletion also retires recipient subscriptions. Keep this
+// separate from stopping the transport, which must preserve all subscriptions.
+export function retireQQSubscriptions(settings: AppSettings, removed: Subscription[]) {
+  const recipients: QQBotAccount[] = []
+  if (!removed.length) return { settings, recipients }
+  const names = new Set(removed.map(task => task.keyword.toLowerCase()))
+  function prune(target: QQBotTarget) {
+    const keywords = target.keywords.filter(k => !names.has(k.keyword.toLowerCase()))
+    return keywords.length === target.keywords.length ? target : { ...target, keywords }
+  }
+  const qqBots = settings.qqBots.map(bot => {
+    const targets = bot.targets.map(prune)
+    const affected = bot.targets.filter((target, i) => target !== targets[i] &&
+      target.enabled && target.label.trim() && target.targetId.trim())
+    if (settings.qqFeatureEnabled && bot.enabled && affected.length) recipients.push({ ...bot, targets: affected })
+    return { ...bot, targets }
+  })
+  return { settings: { ...settings, qqBots, qqBotTargets: settings.qqBotTargets.map(prune) }, recipients }
+}
 
 // Drive reconciliation sees only ordinary tasks. Put private searches back before
 // staging so their histories, polling slots and running tasks survive a sync.

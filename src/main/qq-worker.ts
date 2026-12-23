@@ -24,6 +24,9 @@ async function receive(request: QQRequest) {
       replies.get(request.seq)?.(request.text)
       replies.delete(request.seq)
       break
+    case 'removed':
+      await notifier.sendKeywordRemovedByAdmin(request.keyword, request.bot.targets, request.bot)
+      break
     case 'item':
       await notifier.sendItem(request.item, request.bot)
       break

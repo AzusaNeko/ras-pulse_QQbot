@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { BrowserWindow } from 'electron'
 import type { MercariItem, QQBotTarget } from '../shared/types'
 import { MonitorEngine } from './monitor-engine'
+import { QQConnection } from './qq-connection'
 import { QQService } from './qq-service'
 import { registerQQ } from './qq-ipc'
 import type { QQEvent, QQRequest } from './qq-transport'
@@ -216,6 +217,47 @@ it('stops a pending credential read and ignores messages queued before disable o
   expect((await service.config()).bots[0].status).toMatch(/中断/)
 })
 
+it('does not overwrite an existing binding or re-enable a disabled target from the chat', async () => {
+  const { service, enable, state } = await fixture()
+  await service.toggle(true)
+  const { port, id } = await enable()
+  const create = { kind: 'target', id, type: 'group', targetId: 'room', label: 'first', enabled: true } as const
+  await service.edit(create)
+  const target = state.settings.qqBots[0].targets[0].id
+  await service.edit({ kind: 'subscribe', id, target, keyword: '相机', excludeKeywords: ['坏'] })
+  await service.edit({ kind: 'subscribe', id, target, keyword: '相机', excludeKeywords: ['新', '新'] })
+  await expect(service.edit({ ...create, label: 'another' })).rejects.toThrow('已存在')
+  await service.edit({ ...create, target, enabled: false })
+  port.command('room', '/bind 覆盖')
+  port.command('room', '/clear confirm')
+  await flush()
+  expect(port.replies()).toEqual([])
+  expect(state.settings.qqBots[0].targets).toMatchObject([{ label: 'first', enabled: false,
+    keywords: [{ keyword: '相机', excludeKeywords: ['新'] }] }])
+  await service.edit({ kind: 'removeTarget', id, target })
+  await expect(service.edit({ ...create, target })).rejects.toThrow('已变更')
+})
+
+it('orders listings behind worker initialization, drops late results and hides credential errors', async () => {
+  const port = new FakePort()
+  const bot = { id: '1', appId: '101', enabled: true, targets: [], commandPanelIds: {} }
+  const connection = new QQConnection(() => {}, async () => undefined)
+  const starting = connection.start(bot, async () => 'secret', () => port)
+  connection.deliver({ id: 'm' } as MercariItem, bot)
+  await starting
+  expect(port.sent).toEqual([])
+  port.incoming({ type: 'loaded' })
+  port.incoming({ type: 'loaded' })
+  expect(port.sent.map(request => request.type)).toEqual(['start', 'item'])
+  connection.stop()
+  port.incoming({ type: 'status', status: 'late' })
+  expect(connection.status).not.toBe('late')
+  const failed = new QQConnection(() => {}, async () => undefined)
+  await failed.start(bot, async () => { throw new Error('private-secret') }, () => port)
+  expect(failed.status).toContain('连接失败')
+  expect(failed.status).not.toContain('private-secret')
+})
+
 it('routes live and updated items once per recipient across keywords, respecting exclusions and the master switch', async () => {
   const { engine, service, enable, items } = await fixture()
   await service.toggle(true)
@@ -252,6 +294,49 @@ it('routes live and updated items once per recipient across keywords, respecting
   expect(deliveries()).toHaveLength(4)
   expect(engine.snapshot().recentItems[0].id).toBe('latest')
   expect(JSON.stringify(engine.snapshot().logs)).not.toMatch(/第一|第二|key-101/)
+})
+
+it('retires local and Drive deletions without resurrecting subscriptions on recreation or stale writes', async () => {
+  const { engine, service, enable, state } = await fixture()
+  await service.toggle(true)
+  const { port, id } = await enable()
+  const other = await enable('202')
+  for (const keyword of ['管理员删除', '云端删除', '保留']) await engine.add({ keyword })
+  for (const group of ['active', 'disabled']) {
+    port.command(group, '/bind ' + group)
+    for (const keyword of ['管理员删除', '云端删除', '保留']) port.command(group, '/add ' + keyword)
+  }
+  other.port.command('active', '/bind 同名群')
+  other.port.command('active', '/add 管理员删除')
+  await flush()
+  const disabled = state.settings.qqBots[0].targets[1]
+  await service.edit({ kind: 'target', id, target: disabled.id, type: 'group', targetId: disabled.targetId,
+    label: disabled.label, enabled: false })
+  await service.edit({ kind: 'enable', id: other.id, enabled: false })
+  const stale = engine.settings().qqBots[0]
+  const find = (keyword: string) => state.subscriptions.find(task => task.keyword === keyword)!
+  await engine.remove(find('管理员删除').id)
+  await engine.add({ keyword: '管理员删除' })
+  expect(port.sent.filter(m => m.type === 'removed')).toMatchObject([
+    { keyword: '管理员删除', bot: { targets: [{ targetId: 'active' }] } }
+  ])
+  expect(other.port.sent.some(m => m.type === 'removed')).toBe(false)
+  expect(state.settings.qqBots[1].targets[0].keywords).toEqual([])
+  const cp = { owner: 'test', include: false }
+  await engine.configureSync(cp)
+  const keywords = exportKeywords([find('保留'), find('管理员删除')])
+  expect(await engine.applySync(JSON.stringify(engine.syncFingerprint(false)), { keywords }, cp)).toBe(true)
+  await engine.add({ keyword: '云端删除' })
+  await engine.saveQQBot(stale, () => true)
+  expect(port.sent.filter(m => m.type === 'removed')).toHaveLength(1)
+  for (const target of state.settings.qqBots[0].targets) {
+    expect(target.keywords.map(entry => entry.keyword)).toEqual(['保留'])
+  }
+  await service.toggle(false)
+  expect(state.settings.qqBots[0].targets[0].keywords).toHaveLength(1)
+  await engine.remove(find('保留').id)
+  expect(state.settings.qqBots[0].targets[0].keywords).toEqual([])
+  expect(port.sent.filter(m => m.type === 'removed')).toHaveLength(1)
 })
 
 it('retains local searches through Drive sync and promotes only independently shared or adopted tasks', async () => {

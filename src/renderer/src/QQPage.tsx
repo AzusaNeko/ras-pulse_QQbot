@@ -150,7 +150,7 @@ function TargetForm({ bot, target, save }: { bot: Bot; target?: QQBotTarget; sav
     const data = new FormData(form)
     const targetId = target?.targetId ?? String(data.get('openid')).trim()
     const type = target?.type ?? (data.get('scope') === 'group' ? 'group' : 'c2c')
-    const ok = await save({ kind: 'target', id: bot.id, targetId, type, label: String(data.get('label')),
+    const ok = await save({ kind: 'target', id: bot.id, target: target?.id, targetId, type, label: String(data.get('label')),
       enabled: data.has('enabled') })
     if (ok && !target) form.reset()
   }

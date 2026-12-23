@@ -27,7 +27,14 @@ export class QQService implements QQApi {
   private writes = Promise.resolve()
 
   constructor(private engine: MonitorEngine, private secrets: Vault, private launch: () => QQPort,
-    private changed: () => void) {}
+    private changed: () => void) {
+    engine.on('qqRemoved', (keyword, recipients) => {
+      if (!this.active) return
+      this.changed()
+      if (!keyword) return // Drive deletions must never send administrator notices.
+      for (const bot of recipients ?? []) this.connections.get(bot.id)?.removed(keyword, bot)
+    })
+  }
 
   start() {
     const settings = this.engine.settings()
@@ -79,13 +86,13 @@ export class QQService implements QQApi {
   private connect(bot: QQBotAccount) {
     this.connections.get(bot.id)?.stop()
     const connection = new QQConnection(this.changed, message => {
-      const valid = () => this.active && this.connections.get(bot.id) === connection
+      const valid = () => this.active && !connection.stopped && this.connections.get(bot.id) === connection
       return this.queue(async () => {
         if (!valid()) return
         const reply = await this.receive(this.account(bot.id), message, valid)
         if (valid()) return reply
       })
-    })
+    }, () => this.account(bot.id))
     this.connections.set(bot.id, connection)
     void connection.start(bot, () => this.secrets.get(bot.id), this.launch)
   }
@@ -117,8 +124,7 @@ export class QQService implements QQApi {
         switch (edit.kind) {
           case 'delete': {
             if (bot.enabled) throw new Error('请先停用账号')
-            const qqBots = this.engine.settings().qqBots.filter(b => b.id !== bot.id)
-            await this.engine.updateSettings({ qqBots })
+            await this.engine.removeQQBot(bot.id, valid)
             await this.secrets.delete(bot.id)
             break
           }
@@ -138,6 +144,8 @@ export class QQService implements QQApi {
             if (!targetId || !['group', 'c2c'].includes(edit.type) || typeof edit.enabled !== 'boolean')
               throw new Error('请填写目标 openid')
             const target = findTarget(bot, edit)
+            if (edit.target && target?.id !== edit.target) throw new Error('目标已变更，请刷新后重试')
+            if (!edit.target && target) throw new Error('此目标已存在，请在下方编辑')
             const fields = { label: edit.label.trim(), enabled: edit.enabled }
             if (target) Object.assign(target, fields)
             else bot.targets.push({ id: randomUUID(), botId: bot.id, targetId, type: edit.type, keywords: [], ...fields })
@@ -246,7 +254,7 @@ export class QQService implements QQApi {
     const { bot, connection } = this.connected(id)
     const result = await connection.request('panels', bot)
     return this.queue(async () => {
-      const valid = () => this.active && this.connections.get(id) === connection
+      const valid = () => this.active && !connection.stopped && this.connections.get(id) === connection
       await this.engine.saveQQBot({ ...this.account(id), commandPanelIds: result.panelIds }, valid)
       return result
     })
