@@ -19,6 +19,7 @@ import { registerKeywordIpc } from './keyword-ipc'
 import { ExchangeRates } from './exchange-rate'
 import { displayUpdate, notificationPrice } from '../shared/exchange-rate'
 import { registerUpdateIpc } from './update-ipc'
+import { listenForInstaller } from './installer-exit'
 import { JsonStore } from './store'
 import { SecretStore } from './secret-store'
 
@@ -263,6 +264,20 @@ function createWindow(): void {
   }
 }
 
+let savingForExit = false
+async function saveAndQuit(): Promise<void> {
+  if (quitting || savingForExit) return
+  savingForExit = true
+  try {
+    await engine.saveBeforeUpdate()
+    app.quit()
+  } catch {
+    dialog.showErrorBox('暂未退出', '无法保存当前存档，请检查磁盘空间和目录权限后重试。')
+  } finally {
+    savingForExit = false
+  }
+}
+
 function createTray(): void {
   // Windows' notification-area image decoder does not consistently accept SVG
   // data URLs. Use an opaque 32px PNG to avoid the blank tray placeholder.
@@ -275,7 +290,7 @@ function createTray(): void {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '打开 Mercari Pulse', click: showWindow },
     { type: 'separator' },
-    { label: '退出', click: () => { quitting = true; app.quit() } }
+    { label: '退出', click: () => void saveAndQuit() }
   ]))
   tray.on('double-click', showWindow)
   tray.on('balloon-click', showWindow)
@@ -444,6 +459,9 @@ app.whenReady().then(async () => {
   registerIpc()
   createWindow()
   createTray()
+  if (app.isPackaged && process.platform === 'win32') {
+    app.once('before-quit', listenForInstaller(userData, app.getPath('exe'), () => void saveAndQuit()))
+  }
 
   app.on('activate', () => window ? showWindow() : createWindow())
 })
