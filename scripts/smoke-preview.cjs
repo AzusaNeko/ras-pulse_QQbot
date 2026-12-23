@@ -95,6 +95,7 @@ function setupIpc(registerKeywordIpc) {
     return { canceled: false, filePaths: [incoming] }
   }
   registerKeywordIpc(engine, () => win)
+  ipcMain.handle('app:update', (_, action) => { assert.equal(action, 'status'); return { phase: 'idle' } })
   ipcMain.handle('monitor:snapshot', () => engine.snapshot())
   ipcMain.handle('settings:update', (_, patch) => engine.updatePreferences(patch))
   ipcMain.handle('monitor:dismiss-item', (_, task, id) => engine.dismissRecentItem(task, id))

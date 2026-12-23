@@ -130,6 +130,11 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     return structuredClone(this.state.settings)
   }
 
+  async saveBeforeUpdate(): Promise<void> {
+    while (this.configWrite) await this.configWrite
+    await this.store.save(this.state)
+  }
+
   snapshot(): AppSnapshot {
     const recentItems = structuredClone(this.state.recentItems)
     return {

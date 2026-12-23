@@ -33,6 +33,7 @@ async function run() {
     ipcMain.handle(channel, () => null)
   }
   ipcMain.handle('shell:open-external', (_, url) => { opened.push(url) })
+  ipcMain.handle('app:update', (_, action) => { assert.equal(action, 'status'); return { phase: 'idle' } })
   const win = new BrowserWindow({
     show: false, width: 1180, height: 780,
     webPreferences: { preload: join(out, 'preload/index.cjs'), offscreen: true, backgroundThrottling: false }

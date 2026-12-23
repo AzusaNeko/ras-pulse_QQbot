@@ -1,9 +1,17 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { AppUpdateState, UpdateAction } from '../shared/app-update'
 import type { NetworkSettings } from '../shared/network'
 import type { PreferencePatch, BulkSubscriptionPatch, MercariItem, MonitorEvent, NewSubscription, QQCommandPanelSyncResult, SaveBarkConfigInput, SaveQQBotConfigInput, Subscription } from '../shared/types'
 
 contextBridge.exposeInMainWorld('mercariPulse', {
   getAppVersion: () => ipcRenderer.invoke('app:get-version'),
+  getUpdateState: () => ipcRenderer.invoke('app:update', 'status'),
+  runUpdate: (action: UpdateAction) => ipcRenderer.invoke('app:update', action),
+  onUpdateState: (listener: (state: AppUpdateState) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: AppUpdateState) => listener(state)
+    ipcRenderer.on('app:update-state', handler)
+    return () => ipcRenderer.removeListener('app:update-state', handler)
+  },
   getSnapshot: () => ipcRenderer.invoke('monitor:snapshot'),
   exportKeywordConfig: () => ipcRenderer.invoke('monitor:export-keywords'),
   previewKeywordConfig: () => ipcRenderer.invoke('monitor:preview-keywords'),

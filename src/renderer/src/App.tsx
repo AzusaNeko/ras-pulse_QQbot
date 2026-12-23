@@ -22,6 +22,7 @@ import { MonitorWorkspace } from './MonitorWorkspace'
 import { Favorites } from './Catalog'
 import { Preferences, QQBotSettings } from './Preferences'
 import { EmptyState, Modal, ThemePicker } from './Controls'
+import { SoftwareUpdate } from './SoftwareUpdate'
 
 const pages = {
   dashboard: { label: '监控面板', icon: LayoutDashboard },
@@ -231,6 +232,7 @@ export function App(): JSX.Element {
           })}
         </nav>
         <div className="utilities">
+          <SoftwareUpdate version={appVersion} />
           <button className="icon-button" title="切换主题" aria-label="切换主题" onClick={() => setShowThemes(true)}>
             <Palette />
           </button>

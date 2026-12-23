@@ -145,7 +145,21 @@ npm run build
 npm run dist
 ```
 
-`npm run dist` 会在 `release` 目录生成 Windows NSIS 安装程序。
+`npm run dist` 会在 `release` 目录生成 Windows NSIS 安装程序、`latest.yml` 和差分文件，默认仅在本地打包。
+
+## 软件内手动更新
+
+Windows 安装版在右上角主题按钮旁提供「检查更新」。启动、轮询和打开设置都不会发起版本检查。旧版需要先手动安装一次带此入口的 Setup 版本。开发模式和便携版不支持在应用内安装。
+
+1. 点击「检查更新」访问 [GitHub Releases](https://github.com/AzusaNeko/ras-pulse_QQbot/releases)。正式版只检查正式版，预览版优先检查有没有更高的正式版，再查同一预览通道。不会降级。
+2. 在弹窗中查看版本号、大小和更新说明，点击「下载更新」才下载。选择「稍后再说」或关闭弹窗可继续监控，下载不会中断。再次点击右上角按钮可查看进度和继续操作，正常退出也不会安装。
+3. 下载完成后点击「安装并重启」。再次确认后校验安装包、保存当前存档并启动安装程序，监控会暂时中断。取消确认会保留已下载状态。下次启动需要重新点击检查，匹配的下载缓存可复用。
+
+### 准备 GitHub Release
+
+更新 `package.json` 和锁文件的版本号，执行 `npm test`、`npm run dist` 和 `npm run smoke:update`。最后一个命令使用隔离存档、本机回环下载和模拟发布记录，拦截实际安装。`npm run smoke:update -- --live-check` 只读检查 GitHub，不下载或安装。
+
+发布时使用 `v` 加完整版本号作为标签，例如 `v0.4.87-preview.3`。填写变更说明，将同一次构建的 `Mercari-Pulse-<版本号>-Setup.exe`、同名 `.exe.blockmap` 和 `latest.yml` 原样上传至同一 Release。不要把便携版写入该清单。预览版勾选 Pre-release，正式版设为 Latest。附件齐全后再公开，发布为草稿时客户端无法发现。旧发布没有更新清单时，应用会提示暂无可用清单。
 
 ## 延迟说明
 

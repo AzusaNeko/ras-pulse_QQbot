@@ -1,4 +1,5 @@
 import type { SearchOptions } from './search-mode'
+import type { AppUpdateState, UpdateAction } from './app-update'
 import type { KeywordPreview, KeywordResult } from './keyword-config'
 import type { ConnectionAttempt, NetworkRoute, NetworkSettings } from './network'
 export type MonitorStatus = 'watching' | 'paused' | 'checking' | 'backoff' | 'error'
@@ -266,6 +267,9 @@ export interface MonitorEvent {
 
 export interface MercariPulseApi {
   getAppVersion(): Promise<string>
+  getUpdateState(): Promise<AppUpdateState>
+  runUpdate(action: UpdateAction): Promise<void>
+  onUpdateState(listener: (state: AppUpdateState) => void): () => void
   getSnapshot(): Promise<AppSnapshot>
   exportKeywordConfig(): Promise<{ filePath: string; count: number } | undefined>
   previewKeywordConfig(): Promise<KeywordPreview | undefined>

@@ -112,6 +112,26 @@ input[type=checkbox] { margin: 0; width: 15px; height: 15px; }
 .utilities { display: flex; gap: 6px; margin-left: auto; }
 .utilities .icon-button { color: var(--secondary); width: 34px; height: 34px; }
 .utilities svg { width: 19px; height: 19px; }
+.utilities .update-trigger {
+  color: var(--secondary); font-size: 13px; font-weight: 500; padding: 0 10px;
+  border: 1px solid var(--border); border-radius: 8px; margin-right: 6px; white-space: nowrap;
+}
+.utilities .update-trigger:hover, .utilities .update-trigger.pending { color: var(--accent); background: var(--soft); }
+.update-summary { display: flex; align-items: center; gap: 14px; }
+.update-symbol { display: grid; place-items: center; flex: none; width: 46px; height: 46px; border-radius: 13px; background: var(--soft); color: var(--accent); }
+.update-symbol svg.lucide { width: 24px; height: 24px; }
+.update-symbol.error { color: var(--warning); }
+.update-symbol.ready, .update-symbol.current { color: var(--positive); }
+.update-summary strong { display: block; font-size: 16px; margin-bottom: 3px; }
+.update-summary small { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.software-update > p { margin-top: 16px; line-height: 1.7; }
+.update-details { background: var(--field); border: 1px solid var(--line); border-radius: 10px; margin-top: 18px; padding: 14px 16px; }
+.update-heading { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
+.update-heading small { color: var(--muted); font-size: 12px; }
+.update-notes { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: min(180px,26vh); overflow: auto; font-size: 13px; line-height: 1.7; color: var(--secondary); }
+.update-progress { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+.update-progress progress { min-width: 0; flex: 1; accent-color: var(--accent); }
+.update-recheck { margin-right: auto; }
 .statusbar { gap: 18px; border-top: 1px solid var(--line); padding-inline: 22px; font-size: 12px; color: var(--muted); }
 .statusbar .online { color: var(--positive); }
 .statusbar svg.lucide { width: 15px; height: 15px; }

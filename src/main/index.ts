@@ -12,6 +12,7 @@ import type { NetworkSettings } from '../shared/network'
 import { isSupportedMercariImageUrl, parseMercariItemReference } from './mercari-item-url'
 import { MonitorEngine } from './monitor-engine'
 import { registerKeywordIpc } from './keyword-ipc'
+import { registerUpdateIpc } from './update-ipc'
 import { JsonStore } from './store'
 import { QQBotNotifier } from './qq-bot-notifier'
 import { SecretStore } from './secret-store'
@@ -271,6 +272,7 @@ function createTray(): void {
 
 function registerIpc(): void {
   ipcMain.handle('app:get-version', () => app.getVersion())
+  registerUpdateIpc(() => window, () => engine.saveBeforeUpdate())
   ipcMain.handle('monitor:snapshot', () => engine.snapshot())
   registerKeywordIpc(engine, () => window)
   ipcMain.handle('monitor:add', (_event, input: NewSubscription) => engine.add(input))
