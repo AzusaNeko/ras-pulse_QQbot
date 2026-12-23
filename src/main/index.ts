@@ -16,7 +16,7 @@ import { clientLoader } from './google-client'
 import { googleSystemFetch } from './google-network'
 import { registerKeywordIpc } from './keyword-ipc'
 import { ExchangeRates } from './exchange-rate'
-import { notificationPrice } from '../shared/exchange-rate'
+import { displayUpdate, notificationPrice } from '../shared/exchange-rate'
 import { registerUpdateIpc } from './update-ipc'
 import { JsonStore } from './store'
 import { SecretStore } from './secret-store'
@@ -90,6 +90,10 @@ function showNativeNotification(
   return true
 }
 
+function priceView(settings: AppSettings) {
+  return { ...exchange.snapshot(), display: settings.priceDisplay }
+}
+
 async function showProductNotification(item: MercariItem, settings: AppSettings, isTest = false): Promise<boolean> {
   const imageUrl = settings.notificationIncludeImage && isSupportedMercariImageUrl(item.thumbnail)
     ? item.thumbnail
@@ -103,7 +107,7 @@ function showFavoriteNotification(update: FavoriteUpdate, settings: AppSettings)
     update.sold ? '商品已售出' : '',
     update.stockChange === 'outOfStock' ? '暂时缺货' : update.stockChange === 'restocked' ? '恢复在售' : '',
     update.priceChanged ? (settings.notificationIncludePrice
-      ? '价格变为 ' + notificationPrice(update.favorite.price, exchange.snapshot()) : '商品价格已变化') : ''
+      ? '价格变为 ' + notificationPrice(update.favorite.price, priceView(settings)) : '商品价格已变化') : ''
   ].filter(Boolean).join(' · ')
   const item: MercariItem = { ...update.favorite, detectedAt: Date.now(), subscriptionId: 'favorite', keyword: '收藏' }
   if (settings.notificationIncludeImage && isSupportedMercariImageUrl(item.thumbnail)) showImageToast(item, settings, item.thumbnail, false, details)
@@ -144,10 +148,11 @@ function showImageToast(item: MercariItem, settings: AppSettings, imageUrl: stri
   imageToastWindows.add(toast)
   const title = escapeHtml(favoriteDetails ? '收藏变化 · ' + favoriteDetails : `${isTest ? '测试通知' : isUpdated ? '旧商品更新' : '发现上新'} · ${item.keyword}`)
   const name = escapeHtml(settings.notificationIncludeName ? item.name : '检测到新商品')
-  const priceText = settings.notificationIncludePrice ? escapeHtml(notificationPrice(item.price, exchange.snapshot())) : ''
+  const rate = priceView(settings)
+  const priceText = settings.notificationIncludePrice ? escapeHtml(notificationPrice(item.price, rate)) : ''
   const url = escapeHtml(item.url)
   const thumbnail = imageUrl ? escapeHtml(imageUrl) : ''
-  const updateSummary = isUpdated ? escapeHtml(item.updateSummary ?? '卖家编辑了商品信息') : ''
+  const updateSummary = isUpdated ? escapeHtml(displayUpdate(item.updateSummary ?? '卖家编辑了商品信息', rate, settings.notificationIncludePrice)) : ''
   const theme = resolveTheme(settings.theme)
   const { accent, tint } = themes[theme]
   const light = theme === 'porcelain'
@@ -347,7 +352,7 @@ function registerIpc(): void {
     const snapshot = engine.snapshot()
     const device = snapshot.settings.bark.devices.find((entry) => entry.id === deviceId)
     if (!device) throw new Error('未找到 Bark 设备')
-    await barkNotifier.sendTest(device, snapshot.settings.bark, snapshot.globalRecentItems[0])
+    await barkNotifier.sendTest(device, snapshot.settings.bark, snapshot.globalRecentItems[0], priceView(snapshot.settings))
     return { deviceId: device.id, deviceName: device.name }
   })
   ipcMain.handle('network:route', () => network.route)
@@ -417,7 +422,7 @@ app.whenReady().then(async () => {
     const settings = engine.settings()
     if (plan.desktop) void showProductNotification(item, settings)
     if (plan.devices.length) {
-      void barkNotifier.sendItem(item, { ...settings.bark, devices: plan.devices }, exchange.snapshot()).catch(() => {
+      void barkNotifier.sendItem(item, { ...settings.bark, devices: plan.devices }, priceView(settings)).catch(() => {
         void engine.recordDiagnostic('warn', 'Bark 手机推送发生未预期错误，已停止本次发送。')
       })
     }
@@ -427,7 +432,7 @@ app.whenReady().then(async () => {
     broadcast({ type: 'favorite-update', favoriteUpdate })
     const settings = engine.settings()
     if (settings.notificationsEnabled) showFavoriteNotification(favoriteUpdate, settings)
-    void barkNotifier.sendFavoriteUpdate(favoriteUpdate, settings.bark, exchange.snapshot()).catch(() => {
+    void barkNotifier.sendFavoriteUpdate(favoriteUpdate, settings.bark, priceView(settings)).catch(() => {
       void engine.recordDiagnostic('warn', 'Bark 手机推送发生未预期错误，已停止本次发送。')
     })
   })

@@ -5,6 +5,7 @@ import { dirname } from 'node:path'
 import { defaultNetwork, validateNetwork } from '../shared/network'
 import { normalizeSpeedQuota } from '../shared/intervals'
 import { defaultTheme, resolveTheme } from '../shared/themes'
+import { defaultPriceDisplay, isPriceDisplay } from '../shared/exchange-rate'
 import type { AppSettings, BarkDevice, BarkSettings, FavoriteItem, LogEntry, MercariItem, QQBotKeyword, Subscription } from '../shared/types'
 import { buildMercariItemUrl, isMercariShopsItem, MERCARI_SHOPS_ITEM_TYPE } from './mercari-item-url'
 
@@ -58,6 +59,7 @@ export const defaultState: PersistedState = {
     maxFastSubscriptions: 1,
     subscriptionVisibleCount: 5,
     theme: defaultTheme,
+    priceDisplay: defaultPriceDisplay,
     qqBotEnabled: false,
     qqBotAppId: '',
     qqBotTargets: [],
@@ -274,7 +276,8 @@ export class JsonStore implements StateStore {
           maxUltraFastSubscriptions: normalizeSpeedQuota(parsed.settings?.maxUltraFastSubscriptions, defaultState.settings.maxUltraFastSubscriptions),
           maxFastSubscriptions: normalizeSpeedQuota(parsed.settings?.maxFastSubscriptions, defaultState.settings.maxFastSubscriptions),
           subscriptionVisibleCount: Math.max(1, Math.min(10, Number(parsed.settings?.subscriptionVisibleCount) || defaultState.settings.subscriptionVisibleCount)),
-          theme: resolveTheme(parsed.settings?.theme)
+          theme: resolveTheme(parsed.settings?.theme),
+          priceDisplay: isPriceDisplay(parsed.settings?.priceDisplay) ? parsed.settings.priceDisplay : defaultPriceDisplay
         },
         subscriptions: (parsed.subscriptions ?? []).map((subscription) => ({
           ...subscription,

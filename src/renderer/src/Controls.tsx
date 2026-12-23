@@ -128,7 +128,3 @@ export function timeAgo(timestamp?: number): string {
   if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`
   return new Date(timestamp).toLocaleString('zh-CN', { hour12: false })
 }
-
-export function price(value: number): string {
-  return `¥${value.toLocaleString('ja-JP')}`
-}

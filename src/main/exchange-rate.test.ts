@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { beijingTime, estimatedPrice, maxQuoteAge, notificationPrice, rateNote, yuanAmount } from '../shared/exchange-rate'
+import { beijingTime, displayUpdate, estimatedPrice, maxQuoteAge, notificationPrice, rateNote, yuanAmount } from '../shared/exchange-rate'
 import { ExchangeRates, parseYenQuote } from './exchange-rate'
 
 const now = Date.parse('2026-12-23T10:18:00Z')
@@ -79,6 +79,26 @@ it('请求合并，前台每分钟、后台每五分钟最多一次，手动刷�
   vi.setSystemTime(now + 366000)
   await rates.read(false, true)
   expect(send).toHaveBeenCalledTimes(4)
+})
+
+it('三种价格显示共用一份日元报价，丢失或过期时不把原价冒充人民币', () => {
+  expect(notificationPrice(5000, { quote })).toBe('¥5,000  约 207.95 元')
+  expect(notificationPrice(5000, { quote, display: 'dual' })).toBe('¥5,000  约 207.95 元')
+  expect(notificationPrice(5000, { quote, display: 'jpy' })).toBe('¥5,000')
+  expect(notificationPrice(5000, { quote, display: 'cny' })).toBe('￥207.95')
+  expect(notificationPrice(5000, { quote, failed: true, display: 'cny' })).toBe('￥207.95（缓存）')
+  expect(notificationPrice(5000, { failed: true, display: 'cny' })).toBe('暂无人民币估价')
+  vi.setSystemTime(now + maxQuoteAge)
+  expect(notificationPrice(5000, { quote, display: 'cny' })).toBe('暂无人民币估价')
+  expect(notificationPrice(5000, { quote, display: 'dual' })).toBe('¥5,000')
+})
+
+it('按当前选择转换存量商品价差摘要，隐藏价格时移除金额', () => {
+  const text = '价格 ¥5,000 → ¥1,000；商品标题已修改'
+  expect(displayUpdate(text, { quote, display: 'cny' })).toBe('价格 ￥207.95 → ￥41.59；商品标题已修改')
+  expect(displayUpdate(text, { quote, display: 'jpy' })).toBe(text)
+  expect(displayUpdate(text, { quote }, false)).toBe('价格已变化；商品标题已修改')
+  expect(displayUpdate(text, { display: 'cny' })).toBe('价格已变化；商品标题已修改')
 })
 
 it('主站失败用中行备用域名，重启后断网展示带标记缓存，过期后只显示日元', async () => {

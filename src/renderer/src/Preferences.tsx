@@ -9,6 +9,7 @@ import type {
 } from '../../shared/types'
 import { ThemePicker, type Action } from './Controls'
 import { NetworkPreferences } from './NetworkPreferences'
+import { PriceSelector } from './ExchangeRate'
 import { IntervalOptions } from './MonitorWorkspace'
 import { MAX_QUOTA } from '../../shared/intervals'
 
@@ -262,6 +263,9 @@ export function Preferences({
           </div>
           <section className="settings-panel" hidden={section !== 'general'}>
             <h2>常规与轮询</h2>
+            <Setting label="价格显示方式" detail="本机保存，适用于商品、收藏和通知。筛选仍用日元。">
+              <PriceSelector action={action} />
+            </Setting>
             <Setting label="开机自动启动" detail="登录 Windows 后自动启动 Mercari Pulse；可与“启动时最小化”组合使用">
               <label className="switch">
                 <input

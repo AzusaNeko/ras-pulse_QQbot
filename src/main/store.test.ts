@@ -11,6 +11,22 @@ afterEach(async () => {
 })
 
 describe('JsonStore', () => {
+  it('首次使用、旧存档和无效模式默认双币，三种合法选择都能写入并重启读取', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mercari-price-'))
+    temporaryDirectories.push(directory)
+    const path = join(directory, 'state.json')
+    const store = new JsonStore(path)
+    expect((await store.load()).settings.priceDisplay).toBe('dual')
+    for (const priceDisplay of [undefined, 'retired', 'constructor', null, 0, 'jpy', 'cny', 'dual']) {
+      await writeFile(path, JSON.stringify({ settings: { priceDisplay, theme: 'rose' } }))
+      const state = await store.load()
+      const expected = priceDisplay === 'jpy' || priceDisplay === 'cny' ? priceDisplay : 'dual'
+      expect(state.settings.priceDisplay).toBe(expected)
+      await store.save(state)
+      expect((await new JsonStore(path).load()).settings).toMatchObject({ priceDisplay: expected, theme: 'rose' })
+    }
+  })
+
   it('defaults to porcelain for new, missing or invalid themes and keeps saved choices', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'mercari-pulse-store-'))
     temporaryDirectories.push(directory)

@@ -1,5 +1,5 @@
 import { buildBarkPushUrl } from './bark-config'
-import { notificationPrice, type RateState } from '../shared/exchange-rate'
+import { currentQuote, displayUpdate, notificationPrice, primaryPrice, type PriceView } from '../shared/exchange-rate'
 import type { BarkDevice, BarkSettings, FavoriteUpdate, LogLevel, MercariItem } from '../shared/types'
 import { isSupportedMercariImageUrl } from './mercari-item-url'
 import type { FetchLike } from './mercari-client'
@@ -34,14 +34,10 @@ class BarkHttpError extends Error {
 
 class BarkTimeoutError extends Error {}
 
-function price(value: number): string {
-  return `¥${value.toLocaleString('ja-JP')}`
-}
-
-export function buildBarkItemPayload(item: MercariItem, settings: BarkSettings, isTest = false, rate?: RateState): BarkPayload {
+export function buildBarkItemPayload(item: MercariItem, settings: BarkSettings, isTest = false, rate: PriceView = {}): BarkPayload {
   const eventTitle = item.discoveryType === 'updated' ? '旧商品更新' : '发现上新'
   const lines = [item.name, notificationPrice(item.price, rate)]
-  if (item.updateSummary) lines.push(`更新：${item.updateSummary}`)
+  if (item.updateSummary) lines.push(`更新：${displayUpdate(item.updateSummary, rate)}`)
   return {
     title: `${isTest ? '测试 · ' : ''}${eventTitle} · ${item.keyword}`,
     body: lines.join('\n'),
@@ -52,16 +48,16 @@ export function buildBarkItemPayload(item: MercariItem, settings: BarkSettings, 
   }
 }
 
-export function buildBarkFavoritePayload(update: FavoriteUpdate, settings: BarkSettings, rate?: RateState): BarkPayload {
+export function buildBarkFavoritePayload(update: FavoriteUpdate, settings: BarkSettings, rate: PriceView = {}): BarkPayload {
   const lines = [update.favorite.name, notificationPrice(update.favorite.price, rate)]
   const changes = [
     update.sold ? '商品已售出' : '',
     update.stockChange === 'outOfStock' ? '暂时缺货' : update.stockChange === 'restocked' ? '恢复在售' : '',
-    update.priceChanged
-      ? update.favorite.previousPrice === undefined
-        ? `价格变为 ${price(update.favorite.price)}`
-        : `价格 ${price(update.favorite.previousPrice)} → ${price(update.favorite.price)}`
-      : ''
+    !update.priceChanged ? '' : rate.display === 'cny' && !currentQuote(rate)
+      ? '价格已变化'
+      : update.favorite.previousPrice === undefined
+        ? `价格变为 ${primaryPrice(update.favorite.price, rate)}`
+        : `价格 ${primaryPrice(update.favorite.previousPrice, rate)} → ${primaryPrice(update.favorite.price, rate)}`
   ].filter(Boolean)
   if (changes.length) lines.push(changes.join(' · '))
   return {
@@ -83,19 +79,19 @@ export class BarkNotifier {
     private readonly timeoutMs = DEFAULT_TIMEOUT_MS
   ) {}
 
-  async sendItem(item: MercariItem, settings: BarkSettings, rate?: RateState): Promise<BarkBroadcastResult> {
+  async sendItem(item: MercariItem, settings: BarkSettings, rate?: PriceView): Promise<BarkBroadcastResult> {
     if (!settings.enabled) return { delivered: 0, failed: 0, failures: [] }
     return this.broadcast(buildBarkItemPayload(item, settings, false, rate), settings)
   }
 
-  async sendFavoriteUpdate(update: FavoriteUpdate, settings: BarkSettings, rate?: RateState): Promise<BarkBroadcastResult> {
+  async sendFavoriteUpdate(update: FavoriteUpdate, settings: BarkSettings, rate?: PriceView): Promise<BarkBroadcastResult> {
     if (!settings.enabled) return { delivered: 0, failed: 0, failures: [] }
     return this.broadcast(buildBarkFavoritePayload(update, settings, rate), settings)
   }
 
-  async sendTest(device: BarkDevice, settings: BarkSettings, item?: MercariItem): Promise<void> {
+  async sendTest(device: BarkDevice, settings: BarkSettings, item?: MercariItem, rate?: PriceView): Promise<void> {
     const payload = item
-      ? buildBarkItemPayload(item, settings, true)
+      ? buildBarkItemPayload(item, settings, true, rate)
       : {
           title: 'Mercari Pulse Bark 测试通知',
           body: 'Bark 手机推送配置工作正常。',

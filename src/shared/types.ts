@@ -130,6 +130,7 @@ export interface BarkTestResult {
 export type SpeedQuota = number | 'unlimited'
 
 export interface AppSettings {
+  priceDisplay: import('./exchange-rate').PriceDisplay
   network: NetworkSettings
   notificationsEnabled: boolean
   soundEnabled: boolean
@@ -162,7 +163,7 @@ export interface AppSettings {
 export const preferenceKeys = [
   'notificationsEnabled', 'soundEnabled', 'notificationIncludeImage', 'notificationIncludeName',
   'notificationIncludePrice', 'launchAtStartup', 'launchMinimized', 'defaultIntervalMs',
-  'maxUltraFastSubscriptions', 'maxFastSubscriptions', 'subscriptionVisibleCount', 'theme'
+  'maxUltraFastSubscriptions', 'maxFastSubscriptions', 'subscriptionVisibleCount', 'theme', 'priceDisplay'
 ] as const satisfies readonly (keyof AppSettings)[]
 
 export type PreferencePatch = Partial<Pick<AppSettings, typeof preferenceKeys[number]>>

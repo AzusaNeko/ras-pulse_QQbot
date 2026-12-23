@@ -195,7 +195,7 @@ export function App(): JSX.Element {
   const dialog = document.querySelector('dialog[open]')
   return (
     <div className={`app-shell theme-${theme}`} style={themeColors(theme) as CSSProperties}>
-      <ExchangeProvider>
+      <ExchangeProvider display={settings.priceDisplay} action={action}>
       <div className="topbar">
         <div className="brand">
           <svg viewBox="0 0 36 36" fill="none" aria-hidden="true">

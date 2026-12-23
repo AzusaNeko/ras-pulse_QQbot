@@ -27,8 +27,8 @@ import {
   FAST_INTERVAL_MS,
   ULTRA_FAST_INTERVAL_MS
 } from '../../shared/intervals'
-import { price, timeAgo, Modal, useViewChoice, type Action } from './Controls'
-import { Yuan } from './ExchangeRate'
+import { timeAgo, Modal, useViewChoice, type Action } from './Controls'
+import { ProductPrice, Yuan } from './ExchangeRate'
 import { Catalog } from './Catalog'
 import { KeywordTransfer } from './KeywordTransfer'
 
@@ -364,7 +364,7 @@ function SubscriptionCard({
           {item.excludeKeyword && <p>排除词　{item.excludeKeyword}</p>}
           {(item.minPrice != null || item.maxPrice != null) && (
             <p>
-              价格　{item.minPrice ? <>{price(item.minPrice)} <Yuan yen={item.minPrice} /></> : '不限'} — {item.maxPrice ? <>{price(item.maxPrice)} <Yuan yen={item.maxPrice} /></> : '不限'}
+              价格　{item.minPrice ? <ProductPrice yen={item.minPrice} /> : '不限'} — {item.maxPrice ? <ProductPrice yen={item.maxPrice} /> : '不限'}
             </p>
           )}
           <div className="task-frequency">

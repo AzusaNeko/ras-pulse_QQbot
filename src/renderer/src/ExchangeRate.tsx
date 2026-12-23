@@ -1,13 +1,18 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowRightLeft, RefreshCw } from 'lucide-react'
-import { beijingTime, currentQuote, estimatedPrice, rateNote, yuanAmount, type RateState } from '../../shared/exchange-rate'
-import { Modal } from './Controls'
+import {
+  beijingTime, currentQuote, defaultPriceDisplay, displayUpdate, estimatedPrice, priceDisplays,
+  primaryPrice, rateNote, yuanAmount, type PriceDisplay, type PriceView, type RateState
+} from '../../shared/exchange-rate'
+import { Modal, type Action } from './Controls'
 import './exchange-rate.css'
 
-const Rates = createContext<RateState>({})
+const Rates = createContext<PriceView>({})
 const OpenCalculator = createContext<() => void>(() => undefined)
 
-export function ExchangeProvider({ children }: { children: ReactNode }) {
+export function ExchangeProvider({ children, display = defaultPriceDisplay, action }: {
+  children: ReactNode; display: PriceDisplay; action: Action
+}) {
   const [state, setState] = useState<RateState>({})
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -29,9 +34,9 @@ export function ExchangeProvider({ children }: { children: ReactNode }) {
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', resume) }
   }, [refresh])
 
-  return <Rates.Provider value={state}>
+  return <Rates.Provider value={{ ...state, display }}>
     <OpenCalculator.Provider value={() => setOpen(true)}>{children}</OpenCalculator.Provider>
-    {open && <Calculator busy={busy} reload={() => void refresh(true)} close={() => setOpen(false)} />}
+    {open && <Calculator action={action} busy={busy} reload={() => void refresh(true)} close={() => setOpen(false)} />}
   </Rates.Provider>
 }
 
@@ -53,6 +58,7 @@ export function RateButton() {
 
 export function Yuan({ yen }: { yen: number }) {
   const state = useContext(Rates)
+  if (state.display === 'jpy') return null
   const amount = estimatedPrice(yen, state)
   if (!amount || !state.quote) return null
   return <span className="yuan-price"
@@ -61,7 +67,42 @@ export function Yuan({ yen }: { yen: number }) {
   </span>
 }
 
-function Calculator({ busy, reload, close }: { busy: boolean; reload: () => void; close: () => void }) {
+export function ProductPrice({ yen, main = false }: { yen: number; main?: boolean }) {
+  const view = useContext(Rates)
+  const cny = view.display === 'cny'
+  const quote = cny && currentQuote(view)
+  const text = cny && !view.quote && !view.failed ? '换算中…' : primaryPrice(yen, view)
+  const title = quote ? '人民币估算 · 中国银行 ' + beijingTime(quote.publishedAt) + '（北京时间）' : undefined
+  const Primary = main ? 'strong' : 'span'
+  return <>
+    <Primary title={title} className={cny && !quote ? 'price-unavailable' : undefined}>{text}</Primary>
+    {view.display === 'dual' && <Yuan yen={yen} />}
+  </>
+}
+
+export function ListingUpdate({ summary }: { summary: string }) {
+  const text = displayUpdate(summary, useContext(Rates))
+  return <small className="update-text" title={text}>{text}</small>
+}
+
+export function PriceSelector({ action }: { action: Action }) {
+  const { display } = useContext(Rates)
+  const [saving, setSaving] = useState(false)
+  async function select(priceDisplay: PriceDisplay) {
+    if (saving || display === priceDisplay) return
+    setSaving(true)
+    try { await action(window.mercariPulse.updateSettings({ priceDisplay })) }
+    finally { setSaving(false) }
+  }
+  return <div className="price-selector" role="group" aria-label="价格显示方式">
+    {(Object.keys(priceDisplays) as PriceDisplay[]).map(mode => (
+      <button key={mode} type="button" aria-pressed={display === mode} disabled={saving}
+        onClick={() => void select(mode)}>{priceDisplays[mode]}</button>
+    ))}
+  </div>
+}
+
+function Calculator({ action, busy, reload, close }: { action: Action; busy: boolean; reload: () => void; close: () => void }) {
   const state = useContext(Rates)
   const [input, setInput] = useState('1000')
   const quote = currentQuote(state)
@@ -69,6 +110,10 @@ function Calculator({ busy, reload, close }: { busy: boolean; reload: () => void
   const amount = quote && input ? yuanAmount(Number(input), quote) : ''
   return <Modal title="日元换算" onClose={close}>
     <div className="rate-panel">
+      <div className="price-setting">
+        <h3>价格显示方式</h3>
+        <PriceSelector action={action} />
+      </div>
       <div className="rate-heading">
         <div>
           <h3>{quote ? '100 日元 ≈ ' + quote.per100.toFixed(4) + ' 元人民币' : busy ? '正在获取牌价…' : '暂无可用牌价'}</h3>
@@ -83,7 +128,7 @@ function Calculator({ busy, reload, close }: { busy: boolean; reload: () => void
         <div>最近获取 <time>{beijingTime(quote.checkedAt)}</time></div>
       </div>}
       {(state.failed || note || (!quote && !busy)) && <p className="rate-warning" role="status">
-        {!quote ? '未取得有效汇率，商品暂时只显示日元。请检查网络后重试。'
+        {!quote ? '未取得有效汇率，暂时无法估算人民币价格。请检查网络后重试。'
           : state.failed ? '刷新失败，暂按上次保存的牌价估算。'
             : note === '缓存' ? '当前显示缓存牌价，请刷新。' : '今日尚无更新，暂按上一个报价日估算。'}
       </p>}

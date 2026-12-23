@@ -186,6 +186,14 @@ async function settings(store) {
   assert.deepEqual(await js('Object.keys(window.mercariPulse).filter(name => /qq/i.test(name))'), [])
   await click('nav button', '偏好设置')
   await click('.preferences-tabs button', '常规与轮询')
+  const selected = '.preferences .price-selector button[aria-pressed=true]'
+  assert.ok(await has(selected, '双币显示'))
+  for (const [name, mode] of [['仅日元', 'jpy'], ['仅人民币', 'cny'], ['双币显示', 'dual']]) {
+    await click('.preferences .price-selector button', name)
+    await until(() => has(selected, name), 'price preference ' + mode)
+    assert.equal((await store.load()).settings.priceDisplay, mode)
+  }
+  await capture('price-preferences')
   for (const [label, key] of [['极速模式任务数', 'maxUltraFastSubscriptions'], ['快速模式任务数', 'maxFastSubscriptions']]) {
     const selector = 'select[aria-label="' + label + '"]'
     for (const value of ['0', 'unlimited']) {
@@ -304,6 +312,24 @@ async function sharedListings(state) {
   assert.ok(await has('.product-price > .yuan-price', modules.yuanAmount(5000, expected()) + ' 元'))
   assert.ok(await js('document.querySelector(".statusbar").scrollWidth <= document.querySelector(".statusbar").clientWidth'))
   await click('.rate-trigger')
+  const selector = '.rate-panel .price-selector button'
+  assert.ok(await has(selector + '[aria-pressed=true]', '双币显示'))
+  await click(selector, '仅日元')
+  await until(() => has(selector + '[aria-pressed=true]', '仅日元'), 'select JPY')
+  assert.equal(await js('document.querySelectorAll(".product-price .yuan-price").length'), 0)
+  assert.equal(await js(query('.product-price strong') + '.innerText'), original)
+  await click('dialog[aria-label="日元换算"] [aria-label="关闭"]')
+  await capture('prices-jpy')
+  await click('.rate-trigger')
+  await click(selector, '仅人民币')
+  await until(() => has(selector + '[aria-pressed=true]', '仅人民币'), 'select CNY')
+  assert.equal(await js(query('.product-price strong') + '.innerText'), '￥' + modules.yuanAmount(5000, expected()))
+  assert.equal(await js('document.querySelector(".products").innerText.includes("¥")'), false)
+  await click('dialog[aria-label="日元换算"] [aria-label="关闭"]')
+  await capture('prices-cny')
+  await click('.rate-trigger')
+  await click(selector, '双币显示')
+  await until(() => has('.product-price > .yuan-price', '元'), 'restore dual')
   await until(() => has('.rate-result output', modules.yuanAmount(1000, expected()) + ' 元'), 'calculator default')
   await js(`(() => {
     const el = document.querySelector('#yen-input')
@@ -391,6 +417,16 @@ async function favorites(state) {
   assert.ok(await has('.auction .increase .yuan-price', '元'))
   assert.ok(await has('.auction small .yuan-price', '元'))
   await capture('favorite-yuan')
+  await click('.rate-trigger')
+  await click('.rate-panel .price-selector button', '仅人民币')
+  await until(() => has('.auction .product-price strong', '￥'), 'favorite CNY')
+  assert.equal(await js('document.querySelector(".auction .product-copy").innerText.includes("¥")'), false)
+  await click('dialog[aria-label="日元换算"] [aria-label="关闭"]')
+  await capture('favorite-cny')
+  await click('.rate-trigger')
+  await click('.rate-panel .price-selector button', '双币显示')
+  await until(() => has('.auction .product-price .yuan-price', '元'), 'favorite dual')
+  await click('dialog[aria-label="日元换算"] [aria-label="关闭"]')
   assert.ok(await summary('已过期 0'))
   assert.equal(engine.snapshot().favorites[0].price, 1500)
 

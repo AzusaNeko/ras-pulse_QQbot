@@ -1,6 +1,14 @@
 /** Chinese yuan for 100 Japanese yen, using the bank's FX selling quote. */
 export type YenQuote = { per100: number; publishedAt: number; checkedAt: number }
 export type RateState = { quote?: YenQuote; failed?: boolean }
+export const priceDisplays = { dual: '双币显示', jpy: '仅日元', cny: '仅人民币' } as const
+export type PriceDisplay = keyof typeof priceDisplays
+export const defaultPriceDisplay: PriceDisplay = 'dual'
+export type PriceView = RateState & { display?: PriceDisplay }
+
+export function isPriceDisplay(value: unknown): value is PriceDisplay {
+  return typeof value === 'string' && Object.hasOwn(priceDisplays, value)
+}
 const day = 86_400_000
 export const maxQuoteAge = 3 * day
 const yuan = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -37,7 +45,31 @@ export function estimatedPrice(yen: number, state: RateState, now = Date.now()) 
   return '约 ' + amount + ' 元' + (note ? '（' + note + '）' : '')
 }
 
-export function notificationPrice(yen: number, rate: RateState = {}) {
-  const estimate = estimatedPrice(yen, rate)
-  return '¥' + yen.toLocaleString('ja-JP') + (estimate ? '  ' + estimate : '')
+export function yenPrice(yen: number) {
+  return '¥' + yen.toLocaleString('ja-JP')
+}
+
+export function primaryPrice(yen: number, view: PriceView) {
+  if (view.display !== 'cny') return yenPrice(yen)
+  const quote = currentQuote(view)
+  const amount = quote && yuanAmount(yen, quote)
+  if (!amount) return '暂无人民币估价'
+  const note = rateNote(view)
+  return '￥' + amount + (note ? '（' + note + '）' : '')
+}
+
+export function notificationPrice(yen: number, rate: PriceView = {}) {
+  const estimate = (rate.display ?? defaultPriceDisplay) === 'dual' && estimatedPrice(yen, rate)
+  return primaryPrice(yen, rate) + (estimate ? '  ' + estimate : '')
+}
+
+// Some stored listing summaries predate the currency selector. Convert only
+// the engine's own price clause, leaving titles, IDs and stored logs untouched.
+export function displayUpdate(summary: string, rate: PriceView, showPrice = true) {
+  if (showPrice && rate.display !== 'cny') return summary
+  return summary.replace(/^价格 ¥([\d,]+) → ¥([\d,]+)(?=；|$)/, (_, old: string, next: string) => {
+    if (!showPrice || !currentQuote(rate)) return '价格已变化'
+    const format = (text: string) => primaryPrice(Number(text.replaceAll(',', '')), rate)
+    return '价格 ' + format(old) + ' → ' + format(next)
+  })
 }

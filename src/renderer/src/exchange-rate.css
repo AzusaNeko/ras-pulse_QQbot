@@ -18,6 +18,21 @@
 .add-monitor .yuan-price { margin-left: 6px; color: var(--muted); }
 
 .rate-panel { display: grid; gap: 16px; }
+.price-setting { display: grid; gap: 9px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.price-setting h3 { font-size: 14px; }
+.price-selector, .setting-row > .price-selector {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px;
+  background: var(--field); padding: 3px; border: 1px solid var(--line); border-radius: 10px;
+}
+.setting-row > .price-selector { flex: 0 0 250px; }
+.price-selector button {
+  min-height: 32px; border-radius: 7px; white-space: nowrap; color: var(--secondary);
+  font-size: 13px; font-weight: 500;
+}
+.price-selector button:not([aria-pressed=true]):hover { color: var(--accent); background: var(--hover); }
+.price-selector button[aria-pressed=true] { color: var(--on-accent); background: var(--accent); font-weight: 600; }
+.product-price .price-unavailable { color: var(--muted); font-size: 13px; font-weight: 500; }
+.product-copy small .yuan-price, .subscription-details .yuan-price { margin-left: 4px; }
 .rate-heading, .rate-result, .rate-times > div { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .rate-heading h3 { font-size: 16px; font-variant-numeric: tabular-nums; }
 .rate-heading p { margin-top: 4px; }

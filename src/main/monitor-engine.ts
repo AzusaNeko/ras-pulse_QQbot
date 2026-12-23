@@ -18,6 +18,7 @@ import { exportKeywords, prepareMerge, previewKeywords, stageKeywords } from './
 import type { BackupCipher, BackupData } from './google-backup'
 import { fingerprint, stageSync, type SyncCheckpoint } from './sync-config'
 import { backupKeywords } from './keyword-files'
+import { isPriceDisplay } from '../shared/exchange-rate'
 
 /** At most this many activity records are retained for one monitored keyword. */
 const MAX_RECENT_ITEMS_PER_KEYWORD = 200
@@ -480,6 +481,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
 
   async updateSettings(patch: Partial<AppSettings>): Promise<AppSnapshot> {
     while (this.configWrite) await this.configWrite
+    if ('priceDisplay' in patch && !isPriceDisplay(patch.priceDisplay)) throw new Error('价格显示方式无效')
     const maxUltraFastSubscriptions = patch.maxUltraFastSubscriptions === undefined
       ? this.state.settings.maxUltraFastSubscriptions
       : normalizeSpeedQuota(patch.maxUltraFastSubscriptions)

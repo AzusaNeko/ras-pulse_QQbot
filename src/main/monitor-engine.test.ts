@@ -729,6 +729,23 @@ it('adds and updates a QQ account without losing another account on restart', as
   resumed.stop()
 })
 
+it('persists the price display across engine restarts without editing monitored values or syncing it', async () => {
+  const { engine, source, store } = await watching()
+  const before = engine.backupData(false)
+  const changed = vi.fn()
+  engine.on('configChanged', changed)
+  await engine.updatePreferences({ priceDisplay: 'cny' })
+  await expect(engine.updatePreferences({ priceDisplay: 'retired' as 'dual' })).rejects.toThrow('价格显示方式无效')
+  expect(engine.backupData(false)).toEqual(before)
+  expect(changed).not.toHaveBeenCalled()
+  expect(engine.snapshot().settings.priceDisplay).toBe('cny')
+  engine.stop()
+  const reopened = new MonitorEngine(source, store)
+  await reopened.start()
+  expect(reopened.snapshot().settings.priceDisplay).toBe('cny')
+  reopened.stop()
+})
+
 it('rejects channel changes from the general preferences IPC path', async () => {
   const { engine } = await watching()
   const patch = { soundEnabled: false, bark: { ...engine.settings().bark, enabled: true } }

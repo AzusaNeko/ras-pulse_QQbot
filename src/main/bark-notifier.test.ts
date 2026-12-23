@@ -34,6 +34,20 @@ function success(): Response {
 afterEach(() => vi.useRealTimers())
 
 describe('BarkNotifier', () => {
+  it('按选择显示上新和收藏涨跌，人民币模式不混入日元摘要', () => {
+    const now = Date.now()
+    const quote = { per100: 4.25, publishedAt: now, checkedAt: now }
+    const update = { favorite: { ...item, previousPrice: 15000, addedAt: 1 }, priceChanged: true, sold: false }
+    const revised = { ...item, updateSummary: '价格 ¥15,000 → ¥12,800' }
+    for (const display of ['cny', 'jpy'] as const) {
+      const view = { quote, display }
+      for (const body of [buildBarkItemPayload(revised, settings, false, view).body, buildBarkFavoritePayload(update, settings, view).body]) {
+        expect(body).toContain(display === 'cny' ? '￥637.50 → ￥544.00' : '¥15,000 → ¥12,800')
+        expect(body).not.toContain(display === 'cny' ? '¥' : '元')
+      }
+    }
+  })
+
   it('使用本机牌价显示估算人民币，日元价格和涨跌判断不变', () => {
     const now = Date.now()
     const rate = { quote: { per100: 4.159, publishedAt: now, checkedAt: now } }
