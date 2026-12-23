@@ -30,7 +30,7 @@ export interface GoogleSyncStatus {
   paused?: number
   conflicts?: number
 }
-export type GoogleStatus = { email?: string; revision: number; sync?: GoogleSyncStatus }
+export type GoogleStatus = { email?: string; revision: number; sync?: GoogleSyncStatus; driveGranted?: boolean }
 export type CloudBackup = { id: string; createdTime: string }
 type FavoriteChanges = { added: number; skipped: number }
 

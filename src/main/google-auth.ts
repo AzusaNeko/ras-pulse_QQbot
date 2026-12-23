@@ -8,8 +8,9 @@ import type { GoogleFetch } from './google-network'
 
 export const driveScope = 'https://www.googleapis.com/auth/drive.appdata'
 const requestTimeout = 20_000
-const expired = 'Google 授权已失效，请重新登录并允许访问应用数据。'
-type Session = { sub: string; email: string; refresh: string; client: string }
+const expired = 'Google 授权已失效，请重新登录。'
+const missingDrive = '尚未授权 Google Drive。请在右上角的 Google 账号中重新授权，勾选访问应用专用数据的权限。'
+type Session = { sub: string; email: string; refresh: string; client: string; driveGranted?: false }
 type Browser = (url: string) => Promise<void>
 const random = () => randomBytes(32).toString('base64url')
 
@@ -44,10 +45,14 @@ export async function authorize(clientId: string, open: Browser, signal: AbortSi
           res.writeHead(400).end('Invalid callback')
           return
         }
-        res.end('请返回 Mercari Pulse 查看登录结果。此窗口可以关闭。')
         const code = url.searchParams.get('code')
-        if (!code || url.searchParams.has('error')) reject(new Error('未完成 Google 授权。'))
-        else resolve(code)
+        if (!code || url.searchParams.has('error')) {
+          res.end('未完成 Google 授权。请返回 Mercari Pulse 重试。')
+          reject(new Error('未完成 Google 授权。'))
+        } else {
+          res.end('已收到 Google 返回的信息。请回到 Mercari Pulse 查看登录和 Drive 授权结果。此窗口可以关闭。')
+          resolve(code)
+        }
       })
       open('https://accounts.google.com/o/oauth2/v2/auth?' + query)
         .catch(() => reject(new Error('无法打开系统浏览器。')))
@@ -84,17 +89,25 @@ async function exchange(send: GoogleFetch, client: DesktopClient, grant: Record<
   const tokens = await request(send, stage, 'https://oauth2.googleapis.com/token', {
     method: 'POST', body: new URLSearchParams({ ...client, ...grant })
   })
-  if (tokens === null) throw new Error('Google 授权失败。若应用仍在测试中，请联系发布者添加你的 Google 账号。')
-  if (!tokens?.access_token || (tokens.scope && !tokens.scope.split(' ').includes(driveScope))) throw new Error(expired)
+  if (tokens === null) throw new Error('Google 未接受授权请求，请核对账号权限后重试。')
+  if (!tokens?.access_token) throw new Error(grant.grant_type === 'refresh_token' ? expired :
+    'Google 未接受本次登录授权码，请重新登录并在新打开的页面完成授权。')
   return tokens
+}
+
+function driveAllowed(scope: unknown) {
+  // OAuth permits omitting scope when the grant matches the request.
+  return scope === undefined || (typeof scope === 'string' && scope.split(/\s+/).includes(driveScope))
 }
 
 async function identity(send: GoogleFetch, token: string, expected: string) {
   const profile = await request(send, '读取账号信息', 'https://openidconnect.googleapis.com/v1/userinfo', {
     headers: { Authorization: 'Bearer ' + token }
   })
-  if (!profile || !expected || profile.sub !== expected || typeof profile.email !== 'string' || !profile.email)
-    throw new Error(expired)
+  if (!profile) throw new Error('Google 账号信息授权失败，请重新登录并允许读取邮箱。')
+  if (!expected || profile.sub !== expected) throw new Error('Google 授权账号不匹配，请重新登录。')
+  if (typeof profile.email !== 'string' || !profile.email)
+    throw new Error('Google 未返回邮箱，请重新登录并允许读取邮箱。')
   return profile.email as string
 }
 
@@ -120,10 +133,15 @@ export class GoogleAccount {
   }
 
   async status() {
-    return { email: (await this.read())?.email }
+    const session = await this.read()
+    return { email: session?.email, ...(session?.driveGranted === false && { driveGranted: false }) }
   }
 
-  async syncIdentity() { return (await this.read())?.sub }
+  async syncIdentity() {
+    const session = await this.read()
+    if (session?.driveGranted === false) throw new Error(missingDrive)
+    return session?.sub
+  }
 
   async login() {
     const controller = this.loginController = new AbortController()
@@ -132,17 +150,22 @@ export class GoogleAccount {
       const { nonce, ...grant } = await authorize(client.client_id, this.open,
         AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]))
       const tokens = await exchange(this.send, client, { grant_type: 'authorization_code', ...grant })
-      if (!tokens.refresh_token || !tokens.id_token) throw new Error(expired)
+      const driveGranted = driveAllowed(tokens.scope)
+      if (!tokens.id_token) throw new Error('Google 未返回身份凭据，请重新登录并允许读取账号信息。')
+      if (!tokens.refresh_token) throw new Error(driveGranted ?
+        'Google 未提供离线授权，无法保持登录。请重新登录并完整确认授权。' : missingDrive)
       const verified = await jwtVerify(tokens.id_token, this.certs, {
         algorithms: ['RS256'], issuer: ['https://accounts.google.com', 'accounts.google.com'],
         audience: client.client_id, requiredClaims: ['exp', 'iat', 'sub', 'nonce']
       }).catch(() => { throw new Error('无法验证 Google 身份，请检查网络和系统时间后重试。') })
       const { sub, azp } = verified.payload
-      if (!sub || verified.payload.nonce !== nonce || (azp && azp !== client.client_id)) throw new Error(expired)
+      if (!sub || verified.payload.nonce !== nonce || (azp && azp !== client.client_id))
+        throw new Error('Google 身份与本次登录请求不匹配，请重新登录。')
       const email = await identity(this.send, tokens.access_token, sub)
       if (controller.signal.aborted) throw new Error('登录已取消。')
-      await this.store.set('google', JSON.stringify({ sub, email, refresh: tokens.refresh_token, client: client.client_id }))
-      return { email }
+      const permission = driveGranted ? {} : { driveGranted: false }
+      await this.store.set('google', JSON.stringify({ sub, email, refresh: tokens.refresh_token, client: client.client_id, ...permission }))
+      return { email, ...permission }
     } finally {
       this.loginController = undefined
     }
@@ -155,9 +178,11 @@ export class GoogleAccount {
   async connect() {
     const session = await this.read()
     if (!session) throw new Error('请先在右上角登录 Google 账号。')
+    if (session.driveGranted === false) throw new Error(missingDrive)
     const client = await this.credentials(session.client)
     if (session.client !== client.client_id) throw new Error('Google 客户端已更换，请重新登录。')
     const tokens = await exchange(this.send, client, { grant_type: 'refresh_token', refresh_token: session.refresh })
+    if (!driveAllowed(tokens.scope)) throw new Error(missingDrive)
     const email = await identity(this.send, tokens.access_token, session.sub)
     if (tokens.refresh_token || email !== session.email) {
       await this.store.set('google', JSON.stringify({ ...session, email, refresh: tokens.refresh_token || session.refresh }))

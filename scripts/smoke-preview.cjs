@@ -122,15 +122,17 @@ function setupIpc(registerKeywordIpc) {
     assert.equal(owner, win)
     return { canceled: false, filePaths: [incoming] }
   }
+  let driveGranted = false
   registerKeywordIpc(engine, () => win, {
-    status: async () => ({ email: signedIn ? account.email : undefined }),
+    status: async () => ({ email: signedIn ? account.email : undefined, driveGranted: signedIn ? driveGranted : undefined }),
     login: async () => {
-      if (signedIn) {
+      if (signedIn && driveGranted) {
         account.email = 'second@example.test'
         account.sub = 'second'
       }
+      driveGranted = signedIn
       signedIn = true
-      return { email: account.email }
+      return { email: account.email, driveGranted }
     },
     logout: async () => { signedIn = false },
     connect: async () => { assert.ok(signedIn); return account }
@@ -381,6 +383,12 @@ async function login() {
   await capture('google-login')
   await click('.google-panel .primary')
   await until(() => has('.google-user', account.email), 'signed in')
+  await until(() => has('.google-storage', '尚未授权 Google Drive'), 'partial grant')
+  assert.equal(cloud.length, 0)
+  assert.equal(await js('document.querySelectorAll(".google-storage input").length'), 0)
+  await capture('google-partial-grant')
+  await click('.google-panel button', '授权 Google Drive')
+  await until(() => has('.google-storage', '跨电脑自动同步'), 'drive reauthorization')
   assert.equal(cloud.length, 0)
   await click('dialog[aria-label="Google 账号与备份"] [aria-label="关闭"]')
 }

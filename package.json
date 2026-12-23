@@ -1,6 +1,6 @@
 {
   "name": "mercari-pulse",
-  "version": "5.0.4",
+  "version": "5.0.5",
   "private": true,
   "description": "Low-latency Mercari keyword monitor desktop app",
   "main": "out/main/index.js",

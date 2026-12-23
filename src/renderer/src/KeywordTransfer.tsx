@@ -187,7 +187,10 @@ export const KeywordTransfer = memo(function KeywordTransfer() {
   const [notice, setNotice] = useState('')
 
   useEffect(() => {
-    void window.mercariPulse.googleStatus().then(status => setEmail(status.email ?? ''), err => setError(message(err)))
+    void window.mercariPulse.googleStatus().then(status => {
+      if (status.driveGranted === false) setError('请在右上角的 Google 账号中点击「授权 Google Drive」。')
+      else setEmail(status.email ?? '')
+    }, err => setError(message(err)))
   }, [])
 
   async function transfer(action: 'export' | 'import') {
@@ -209,7 +212,7 @@ export const KeywordTransfer = memo(function KeywordTransfer() {
   return (
     <section className="keyword-transfer">
       <h3>加密配置文件</h3>
-      <p>{email ? '当前账号 · ' + email : '请先在右上角登录 Google 账号。'}</p>
+      <p>{email ? '当前账号 · ' + email : !error && '请先在右上角登录 Google 账号。'}</p>
       <p>仅导出关键词和监控选项。首次导出会将随机密钥保存到 Google Drive，配置留在本机。导入需联网登录同一账号，旧明文文件无法导入。</p>
       <div className="keyword-buttons">
         <button className="secondary-button" disabled={busy || !email} onClick={() => void transfer('export')}><Download />导出加密文件</button>

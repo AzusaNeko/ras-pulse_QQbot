@@ -8,8 +8,8 @@ import { keywordBackupPath, keywordFileName, readKeywordFile, saveKeywordFile } 
 import type { MonitorEngine } from './monitor-engine'
 
 interface Accounts {
-  status(): Promise<{ email?: string }>
-  login(): Promise<{ email: string }>
+  status(): Promise<{ email?: string; driveGranted?: boolean }>
+  login(): Promise<{ email: string; driveGranted?: boolean }>
   logout(): Promise<void>
   cancel(): void
   connect(): Promise<Connection>
@@ -61,15 +61,15 @@ export function registerKeywordIpc(engine: MonitorEngine, getWindow: () => Brows
   ipcMain.handle('google:status', async event => {
     owner(event)
     const current = revision
-    const { email } = await google.status()
-    return { email, revision: current, sync: sync.status() }
+    const { email, driveGranted } = await google.status()
+    return { email, driveGranted, revision: current, sync: sync.status() }
   })
   handle('google:login', async () => {
     pending = undefined
-    const { email } = await google.login()
+    const { email, driveGranted } = await google.login()
     revision++
     if (engine.syncCheckpoint) await sync.configure(false, false)
-    return { email, revision, sync: sync.status() }
+    return { email, driveGranted, revision, sync: sync.status() }
   })
   handle('google:logout', async () => {
     pending = undefined

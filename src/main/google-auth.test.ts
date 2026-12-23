@@ -98,6 +98,54 @@ it('使用真实回环与 PKCE，拒绝错误 state，校验签名、nonce 和�
   await expect(account.connect()).rejects.toThrow('请先')
 })
 
+it('只允许登录时保留已校验身份，阻止 Drive 访问，补授应用专用数据后恢复', async () => {
+  const keys = await generateKeyPair('RS256')
+  const jwk = await exportJWK(keys.publicKey)
+  const store = storage()
+  let params!: URLSearchParams
+  let scope = 'openid email profile'
+  const open = async (url: string) => {
+    params = new URL(url).searchParams
+    await local(params.get('redirect_uri') + '?code=sample&state=' + params.get('state'), 3)
+  }
+  const send = vi.fn(async (url: string) => {
+    if (url.endsWith('/certs')) return Response.json({ keys: [{ ...jwk, kid: 'test' }] })
+    if (url.endsWith('/userinfo')) return Response.json({ sub: '123', email })
+    const id = await new SignJWT({ nonce: params.get('nonce') }).setProtectedHeader({ alg: 'RS256', kid: 'test' })
+      .setIssuer('https://accounts.google.com').setSubject('123').setAudience(params.get('client_id')!)
+      .setIssuedAt().setExpirationTime('2m').sign(keys.privateKey)
+    return Response.json({ access_token: 'sample', refresh_token: 'offline', id_token: id, scope })
+  })
+  const account = new GoogleAccount(store, open, credentials, send)
+  expect(await account.login()).toEqual({ email, driveGranted: false })
+  const reopened = new GoogleAccount(store, open, credentials, send)
+  expect(await reopened.status()).toEqual({ email, driveGranted: false })
+  const count = send.mock.calls.length
+  await expect(reopened.connect()).rejects.toThrow('尚未授权 Google Drive')
+  await expect(reopened.syncIdentity()).rejects.toThrow('尚未授权 Google Drive')
+  expect(send).toHaveBeenCalledTimes(count)
+  scope += ' ' + driveScope
+  expect(await reopened.login()).toEqual({ email })
+  expect(await reopened.syncIdentity()).toBe('123')
+  expect((await reopened.connect()).sub).toBe('123')
+})
+
+it('首次登录区分授权码、离线授权和身份凭据错误，保留已有会话', async () => {
+  const store = storage(saved)
+  const open = async (url: string) => {
+    const query = new URL(url).searchParams
+    await local(query.get('redirect_uri') + '?code=sample&state=' + query.get('state'), 3)
+  }
+  const send = vi.fn().mockResolvedValueOnce(Response.json({ error: 'invalid_grant' }, { status: 400 }))
+    .mockResolvedValueOnce(Response.json({ access_token: 'sample', scope: driveScope, id_token: 'test' }))
+    .mockResolvedValueOnce(Response.json({ access_token: 'sample', scope: driveScope, refresh_token: 'test' }))
+  const account = new GoogleAccount(store, open, credentials, send)
+  for (const reason of ['授权码', '离线授权', '身份凭据']) {
+    await expect(account.login()).rejects.toThrow(reason)
+    expect(await store.get()).toBe(saved)
+  }
+})
+
 it('取消登录会关闭本机回调', async () => {
   const controller = new AbortController()
   let redirect = ''

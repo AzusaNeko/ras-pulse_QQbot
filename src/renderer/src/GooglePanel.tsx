@@ -93,6 +93,11 @@ export function GooglePanel({ tasks, favorites }: { tasks: number; favorites: nu
               void run('正在退出…', async () => setAccount(await api.googleLogout()))
             }}>退出</button>
           </div>
+          {account.driveGranted === false ? <div className="google-storage">
+            <h3><ShieldCheck />已登录，尚未授权 Google Drive</h3>
+            <p>自动同步和加密导入导出需要访问应用专用数据。请在 Google 授权页勾选这项权限，再点击「继续」。应用无法浏览你的其他网盘文件。</p>
+            <button className="primary" disabled={disabled} onClick={login}>授权 Google Drive</button>
+          </div> : <>
           <div className="google-storage">
             <h3><ShieldCheck />跨电脑自动同步</h3>
             <p>同步 {tasks} 项关键词和监控选项。首次开启时合并两边的配置，同一关键词有冲突时采用云端设置。</p>
@@ -127,10 +132,11 @@ export function GooglePanel({ tasks, favorites }: { tasks: number; favorites: nu
               {new Date(file.createdTime).toLocaleString()}<strong>预览</strong>
             </button>)}
           </div> : <p>此账号没有旧版手动备份。</p>)}
+          </>}
         </> : <>
           <div className="google-storage">
             <h3><ShieldCheck /> 同一账号，跨电脑同步</h3>
-            <p>将打开系统浏览器，请用自己的 Google 账号授权。换机恢复时请选择原来的账号。</p>
+            <p>请在系统浏览器中选择自己的 Google 账号。如需同步，请勾选 Google 云端硬盘的「应用专用数据」权限，再点击「继续」。</p>
             <p>登录后可导出加密配置，或在两台电脑上分别开启自动同步。密钥保存在此账号的应用私有空间，删除后原文件将无法解密。</p>
             <p>不登录也可继续使用本机监控，登录不会自动上传数据。</p>
           </div>
