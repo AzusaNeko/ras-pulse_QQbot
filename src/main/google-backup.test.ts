@@ -84,7 +84,7 @@ describe('Google 账号加密文件', () => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('Drive REST 适配器', () => {
-  const drive = new GoogleDrive('test-access')
+  const drive = new GoogleDrive('test-access', (url, init) => fetch(url, init))
   it('分页查找仅应用私有空间，上传指定父目录', async () => {
     const file = { id: 'test_id', createdTime: new Date().toISOString() }
     const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ files: [], nextPageToken: 'next' }))

@@ -22,6 +22,7 @@ async function test() {
   const { outputFiles } = buildSync({
     stdin: { resolveDir: root, contents: `
       export { GoogleAccount, driveScope } from './src/main/google-auth'
+      export { googleSystemFetch } from './src/main/google-network'
       export { clientLoader } from './src/main/google-client'
       export { SecretStore } from './src/main/secret-store'
       export { SignJWT, exportJWK, generateKeyPair } from 'jose'
@@ -29,13 +30,18 @@ async function test() {
     platform: 'node', bundle: true, format: 'cjs', external: ['electron'], write: false
   })
   new Function('module', 'require', outputFiles[0].text)(mod, require)
-  const { GoogleAccount, clientLoader, SecretStore, SignJWT, exportJWK, generateKeyPair, driveScope } = mod.exports
+  const { GoogleAccount, googleSystemFetch, clientLoader, SecretStore, SignJWT, exportJWK, generateKeyPair, driveScope } = mod.exports
   const keys = await generateKeyPair('RS256')
   const jwk = await exportJWK(keys.publicKey)
   const sessions = []
   let expectedClient
-  let current, nonce
-  globalThis.fetch = async (url, options) => {
+  let current, nonce, systemReady = false
+  const mockGoogle = async (url, options) => {
+    assert.ok(systemReady && options.credentials === 'omit' && options.redirect === 'error')
+    if (url.startsWith('https://www.googleapis.com/drive/v3/files?')) {
+      assert.ok(options.headers.Authorization === 'Bearer test')
+      return Response.json({ files: [] })
+    }
     if (url.endsWith('/certs')) return Response.json({ keys: [{ ...jwk, kid: 'local' }] })
     if (url.endsWith('/userinfo')) return Response.json({ sub: current, email: current + '@example.test' })
     assert.ok(url === 'https://oauth2.googleapis.com/token')
@@ -50,6 +56,10 @@ async function test() {
       .setIssuedAt().setExpirationTime('2m').sign(keys.privateKey)
     return Response.json({ id_token: id, access_token: 'test', refresh_token: 'mock-refresh-' + current, scope: driveScope })
   }
+  const transport = googleSystemFetch({
+    setProxy: async config => { assert.deepEqual(config, { mode: 'system' }); systemReady = true },
+    fetch: mockGoogle
+  })
   async function open(url) {
     const auth = new URL(url)
     const params = auth.searchParams
@@ -73,7 +83,7 @@ async function test() {
     const local = join(dir, 'google-desktop.json')
     const session = join(dir, 'google-session.dat')
     const loader = clientLoader(asar, local)
-    const create = () => new GoogleAccount(new SecretStore(session), open, loader)
+    const create = () => new GoogleAccount(new SecretStore(session), open, loader, transport)
     const account = create()
     assert.equal((await account.status()).email, undefined)
     assert.equal((await account.login()).email, current + '@example.test')
@@ -83,7 +93,9 @@ async function test() {
   }
   for (const [index, id] of ['first', 'second'].entries()) {
     current = id
-    assert.equal((await sessions[index].connect()).sub, current)
+    const connection = await sessions[index].connect()
+    assert.equal(connection.sub, current)
+    assert.deepEqual(await connection.drive.list('test'), [])
     await sessions[index].logout()
   }
   console.log('PASS: packaged desktop client, two profiles without JSON, loopback, separate encrypted sessions, refresh and logout. No external requests.')

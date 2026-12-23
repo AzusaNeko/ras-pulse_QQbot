@@ -21,7 +21,7 @@ app.disableHardwareAcceleration()
 console.log('Artifacts:', profile)
 const live = process.argv.includes('--live-check')
 const target = require(join(asar, 'package.json')).version
-const current = live ? target : '5.0.2'
+const current = live ? target : '5.0.3'
 const filename = 'Mercari-Pulse-' + target + '-Setup.exe'
 const file = join(release, filename)
 const yaml = fs.readFileSync(join(release, 'latest.yml'), 'utf8')

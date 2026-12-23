@@ -13,6 +13,7 @@ import { isSupportedMercariImageUrl, parseMercariItemReference } from './mercari
 import { MonitorEngine } from './monitor-engine'
 import { GoogleAccount } from './google-auth'
 import { clientLoader } from './google-client'
+import { googleSystemFetch } from './google-network'
 import { registerKeywordIpc } from './keyword-ipc'
 import { registerUpdateIpc } from './update-ipc'
 import { JsonStore } from './store'
@@ -274,8 +275,12 @@ function registerIpc(): void {
   ipcMain.handle('app:get-version', () => app.getVersion())
   registerUpdateIpc(() => window, () => engine.saveBeforeUpdate())
   ipcMain.handle('monitor:snapshot', () => engine.snapshot())
-  const google = new GoogleAccount(new SecretStore(join(app.getPath('userData'), 'google-session.dat'), 'Google 登录信息'),
-    url => shell.openExternal(url), clientLoader(app.isPackaged ? app.getAppPath() : undefined))
+  const google = new GoogleAccount(
+    new SecretStore(join(app.getPath('userData'), 'google-session.dat'), 'Google 登录信息'),
+    url => shell.openExternal(url),
+    clientLoader(app.isPackaged ? app.getAppPath() : undefined),
+    googleSystemFetch(session.fromPartition('mercari-google', { cache: false }))
+  )
   registerKeywordIpc(engine, () => window, google)
   app.once('before-quit', () => google.cancel())
   ipcMain.handle('monitor:add', (_event, input: NewSubscription) => engine.add(input))

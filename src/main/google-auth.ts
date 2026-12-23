@@ -1,12 +1,13 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
-import { createRemoteJWKSet, jwtVerify } from 'jose'
+import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose'
 import type { SecretStore } from './secret-store'
 import { GoogleDrive } from './google-drive'
 import { clientLoader, type DesktopClient } from './google-client'
+import type { GoogleFetch } from './google-network'
 
 export const driveScope = 'https://www.googleapis.com/auth/drive.appdata'
-const certs = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'))
+const requestTimeout = 20_000
 const expired = 'Google 授权已失效，请重新登录并允许访问应用数据。'
 type Session = { sub: string; email: string; refresh: string; client: string }
 type Browser = (url: string) => Promise<void>
@@ -58,19 +59,29 @@ export async function authorize(clientId: string, open: Browser, signal: AbortSi
   }
 }
 
-async function request(url: string, init: RequestInit) {
+async function request(send: GoogleFetch, stage: string, url: string, init: RequestInit) {
+  let response: Response
   try {
-    const response = await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(20000) })
-    const data = await response.json()
-    if (response.ok) return data
-    if (response.status === 401 || data?.error === 'invalid_grant') return undefined
-    if (response.status < 500) return null
-  } catch { /* Never forward OAuth response bodies or request metadata. */ }
-  throw new Error('无法连接 Google，请检查网络后重试。')
+    response = await send(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(requestTimeout) })
+  } catch {
+    throw new Error(`Google ${stage}时连接失败，请检查网络和 Windows 系统代理后重试。`)
+  }
+  if (response.status >= 500 || response.status === 429) {
+    throw new Error(`Google ${stage}暂时不可用（HTTP ${response.status}），请稍后重试。`)
+  }
+  // Do not pass through response bodies, codes, credentials or request URLs.
+  const data = await response.json().catch(() => {
+    throw new Error(`Google ${stage}返回了无效响应，请检查网络和 Windows 系统代理。`)
+  })
+  if (response.ok) return data
+  if (data?.error === 'invalid_client') throw new Error('Google 未接受应用的登录配置，请联系发布者。')
+  if (response.status === 401 || data?.error === 'invalid_grant') return undefined
+  return null
 }
 
-async function exchange(client: DesktopClient, grant: Record<string, string>) {
-  const tokens = await request('https://oauth2.googleapis.com/token', {
+async function exchange(send: GoogleFetch, client: DesktopClient, grant: Record<string, string>) {
+  const stage = grant.grant_type === 'refresh_token' ? '刷新登录' : '登录授权'
+  const tokens = await request(send, stage, 'https://oauth2.googleapis.com/token', {
     method: 'POST', body: new URLSearchParams({ ...client, ...grant })
   })
   if (tokens === null) throw new Error('Google 授权失败。若应用仍在测试中，请联系发布者添加你的 Google 账号。')
@@ -78,8 +89,8 @@ async function exchange(client: DesktopClient, grant: Record<string, string>) {
   return tokens
 }
 
-async function identity(token: string, expected: string) {
-  const profile = await request('https://openidconnect.googleapis.com/v1/userinfo', {
+async function identity(send: GoogleFetch, token: string, expected: string) {
+  const profile = await request(send, '读取账号信息', 'https://openidconnect.googleapis.com/v1/userinfo', {
     headers: { Authorization: 'Bearer ' + token }
   })
   if (!profile || !expected || profile.sub !== expected || typeof profile.email !== 'string' || !profile.email)
@@ -89,8 +100,14 @@ async function identity(token: string, expected: string) {
 
 export class GoogleAccount {
   private loginController?: AbortController
+  private readonly certs: ReturnType<typeof createRemoteJWKSet>
   constructor(private readonly store: Pick<SecretStore, 'get' | 'set' | 'delete'>,
-    private readonly open: Browser, private readonly credentials = clientLoader()) {}
+    private readonly open: Browser, private readonly credentials = clientLoader(),
+    private readonly send: GoogleFetch) {
+    this.certs = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'), {
+      [customFetch]: send, timeoutDuration: requestTimeout
+    })
+  }
 
   private async read(): Promise<Session | undefined> {
     const value = await this.store.get('google')
@@ -112,15 +129,15 @@ export class GoogleAccount {
       const client = await this.credentials()
       const { nonce, ...grant } = await authorize(client.client_id, this.open,
         AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]))
-      const tokens = await exchange(client, { grant_type: 'authorization_code', ...grant })
+      const tokens = await exchange(this.send, client, { grant_type: 'authorization_code', ...grant })
       if (!tokens.refresh_token || !tokens.id_token) throw new Error(expired)
-      const verified = await jwtVerify(tokens.id_token, certs, {
+      const verified = await jwtVerify(tokens.id_token, this.certs, {
         algorithms: ['RS256'], issuer: ['https://accounts.google.com', 'accounts.google.com'],
         audience: client.client_id, requiredClaims: ['exp', 'iat', 'sub', 'nonce']
       }).catch(() => { throw new Error('无法验证 Google 身份，请检查网络和系统时间后重试。') })
       const { sub, azp } = verified.payload
       if (!sub || verified.payload.nonce !== nonce || (azp && azp !== client.client_id)) throw new Error(expired)
-      const email = await identity(tokens.access_token, sub)
+      const email = await identity(this.send, tokens.access_token, sub)
       if (controller.signal.aborted) throw new Error('登录已取消。')
       await this.store.set('google', JSON.stringify({ sub, email, refresh: tokens.refresh_token, client: client.client_id }))
       return { email }
@@ -138,11 +155,11 @@ export class GoogleAccount {
     if (!session) throw new Error('请先在右上角登录 Google 账号。')
     const client = await this.credentials(session.client)
     if (session.client !== client.client_id) throw new Error('Google 客户端已更换，请重新登录。')
-    const tokens = await exchange(client, { grant_type: 'refresh_token', refresh_token: session.refresh })
-    const email = await identity(tokens.access_token, session.sub)
+    const tokens = await exchange(this.send, client, { grant_type: 'refresh_token', refresh_token: session.refresh })
+    const email = await identity(this.send, tokens.access_token, session.sub)
     if (tokens.refresh_token || email !== session.email) {
       await this.store.set('google', JSON.stringify({ ...session, email, refresh: tokens.refresh_token || session.refresh }))
     }
-    return { sub: session.sub, email, drive: new GoogleDrive(tokens.access_token) }
+    return { sub: session.sub, email, drive: new GoogleDrive(tokens.access_token, this.send) }
   }
 }

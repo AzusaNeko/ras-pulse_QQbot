@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import type { GoogleFetch } from './google-network'
 
 export const backupName = 'mercari-backup-v2.json'
 export const keyName = 'mercari-key-v2'
@@ -11,15 +12,15 @@ export interface PrivateDrive {
 }
 
 const endpoint = 'https://www.googleapis.com/drive/v3/files'
-const offline = '无法连接 Google Drive，请检查网络后重试。'
+const offline = '无法连接 Google Drive，请检查网络和 Windows 系统代理后重试。'
 const invalid = 'Google Drive 返回的数据无效或过大。'
 
 export class GoogleDrive implements PrivateDrive {
-  constructor(private readonly access: string) {}
+  constructor(private readonly access: string, private readonly send: GoogleFetch) {}
 
   private async request(url: string, limit: number, body?: string, contentType?: string) {
     try {
-      const response = await fetch(url, {
+      const response = await this.send(url, {
         method: body ? 'POST' : 'GET', body, redirect: 'error', signal: AbortSignal.timeout(30000),
         headers: { Authorization: 'Bearer ' + this.access, ...(contentType && { 'Content-Type': contentType }) }
       })

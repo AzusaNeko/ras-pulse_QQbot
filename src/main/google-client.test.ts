@@ -52,7 +52,7 @@ it('never exchanges a refresh token with a different client or silently changes 
   vi.stubGlobal('fetch', fetcher)
   const store = { get: async () => JSON.stringify({ sub: 'user', email: 'test@example.test', refresh: 'stored',
     client: previous.client_id }), set: vi.fn(), delete: vi.fn() }
-  const account = new GoogleAccount(store, vi.fn(), clientLoader(folder, local))
+  const account = new GoogleAccount(store, vi.fn(), clientLoader(folder, local), fetcher)
   await expect(account.connect()).rejects.toThrow('请重新登录')
   expect(fetcher).not.toHaveBeenCalled()
   expect(store.set).not.toHaveBeenCalled()
@@ -63,7 +63,7 @@ it('does not expose any publisher path or request a local JSON file if an instal
   await writeFile(file, 'unexpected')
   const open = vi.fn()
   const account = new GoogleAccount({ get: async () => undefined, set: vi.fn(), delete: vi.fn() }, open,
-    clientLoader(folder, local))
+    clientLoader(folder, local), vi.fn())
   await expect(account.status()).resolves.toEqual({ email: undefined })
   await expect(account.login()).rejects.toThrow('重新安装官方版本')
   expect(open).not.toHaveBeenCalled()

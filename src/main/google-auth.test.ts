@@ -37,7 +37,7 @@ it('未配置桌面凭据时可查看本机登录状态，点登录后提示文�
   try {
     const { GoogleAccount: UnconfiguredAccount } = await import('./google-auth')
     const open = vi.fn()
-    const account = new UnconfiguredAccount(storage(), open)
+    const account = new UnconfiguredAccount(storage(), open, undefined, vi.fn())
     await expect(account.status()).resolves.toEqual({ email: undefined })
     await expect(account.login()).rejects.toThrow('google-desktop.json')
     expect(open).not.toHaveBeenCalled()
@@ -61,7 +61,9 @@ it('使用真实回环与 PKCE，拒绝错误 state，校验签名、nonce 和�
     wrongState = await local(callback + '?state=wrong&code=bad', 3)
     await local(callback + '?code=sample&state=' + params.get('state'), 3)
   }
-  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+  const sent: string[] = []
+  const viaSystem = async (url: string, init: RequestInit) => {
+    sent.push(new URL(url).pathname)
     if (url.endsWith('/certs')) return Response.json({ keys: [{ ...jwk, kid: 'mock' }] })
     if (url.endsWith('/userinfo')) return Response.json({ sub: '123', email })
     grant = init.body as URLSearchParams
@@ -70,9 +72,13 @@ it('使用真实回环与 PKCE，拒绝错误 state，校验签名、nonce 和�
       .setIssuer('https://accounts.google.com').setIssuedAt().setExpirationTime('2m')
       .setAudience(invalid === 'aud' ? 'other' : params.get('client_id')!).sign(keys.privateKey)
     return Response.json({ id_token: id, access_token: 'sample-access', refresh_token: 'sample-refresh', scope: driveScope })
-  })
-  const account = new GoogleAccount(store, open, credentials)
+  }
+  const direct = vi.fn().mockRejectedValue(new Error('UND_ERR_CONNECT_TIMEOUT'))
+  vi.stubGlobal('fetch', direct)
+  const account = new GoogleAccount(store, open, credentials, viaSystem)
   await expect(account.login()).resolves.toEqual({ email })
+  expect(sent).toEqual(['/token', '/oauth2/v3/certs', '/v1/userinfo'])
+  expect(direct).not.toHaveBeenCalled()
   expect(wrongState).toBe(400)
   expect(params.get('redirect_uri')).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/)
   expect(params.get('scope')).toBe('openid email profile ' + driveScope)
@@ -106,11 +112,11 @@ it('未登录不访问网络，刷新授权失败和离线保留原本机数据�
   const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ error: 'invalid_grant', detail: 'secret' }, { status: 400 }))
     .mockRejectedValueOnce(new Error('private token'))
   vi.stubGlobal('fetch', fetcher)
-  const empty = new GoogleAccount(storage(), vi.fn(), credentials)
+  const empty = new GoogleAccount(storage(), vi.fn(), credentials, fetcher)
   await expect(empty.connect()).rejects.toThrow('登录')
   expect(fetcher).not.toHaveBeenCalled()
   const store = storage(saved)
-  const account = new GoogleAccount(store, vi.fn(), credentials)
+  const account = new GoogleAccount(store, vi.fn(), credentials, fetcher)
   await expect(account.connect()).rejects.toThrow('授权已失效')
   await expect(account.connect()).rejects.toThrow('检查网络')
   expect(await store.get()).toBe(saved)
@@ -124,9 +130,46 @@ it('刷新后重新核对 Google UserInfo 的 sub 和 Drive 授权范围', async
     .mockResolvedValueOnce(Response.json({ access_token: 'test', scope: driveScope }))
     .mockResolvedValueOnce(Response.json({ email, sub: '123' }))
   vi.stubGlobal('fetch', fetcher)
-  const account = new GoogleAccount(storage(saved), vi.fn(), credentials)
+  const account = new GoogleAccount(storage(saved), vi.fn(), credentials, fetcher)
   await expect(account.connect()).rejects.toThrow('授权')
   await expect(account.connect()).rejects.toThrow('授权')
   expect((await account.connect()).sub).toBe('123')
   expect(fetcher.mock.calls[0][1].body.get('grant_type')).toBe('refresh_token')
+})
+
+it('刷新、查询、下载和上传使用同一网络通道，直连超时不影响备份', async () => {
+  const direct = vi.fn().mockRejectedValue(new Error('UND_ERR_CONNECT_TIMEOUT'))
+  vi.stubGlobal('fetch', direct)
+  const viaSystem = vi.fn()
+    .mockResolvedValueOnce(Response.json({ access_token: 'access', scope: driveScope }))
+    .mockResolvedValueOnce(Response.json({ email, sub: '123' }))
+    .mockResolvedValueOnce(Response.json({ files: [] }))
+    .mockResolvedValueOnce(new Response('contents'))
+    .mockResolvedValueOnce(Response.json({ id: 'file' }))
+  const account = new GoogleAccount(storage(saved), vi.fn(), credentials, viaSystem)
+  const { drive } = await account.connect()
+  expect(await drive.list('test')).toEqual([])
+  expect(await drive.download('file', 64)).toBe('contents')
+  expect(await drive.create('test', 'contents')).toBe('file')
+  expect(viaSystem.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+    '/token', '/v1/userinfo', '/drive/v3/files', '/drive/v3/files/file', '/upload/drive/v3/files'
+  ])
+  expect(direct).not.toHaveBeenCalled()
+})
+
+it('区分网络、配置、服务端和账号信息错误，保留原有登录且不展示响应正文', async () => {
+  const store = storage(saved)
+  const send = vi.fn()
+    .mockRejectedValueOnce(new Error('private value'))
+    .mockResolvedValueOnce(Response.json({ error: 'invalid_client', detail: 'private value' }, { status: 401 }))
+    .mockResolvedValueOnce(new Response('private value', { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ access_token: 'example', scope: driveScope }))
+    .mockResolvedValueOnce(new Response('private value'))
+  const account = new GoogleAccount(store, vi.fn(), credentials, send)
+  for (const text of ['刷新登录时连接失败', '登录配置', 'HTTP 503', '读取账号信息返回了无效响应']) {
+    const reason = await account.connect().catch(error => error.message)
+    expect(reason).toContain(text)
+    expect(reason).not.toContain('private value')
+    expect(await store.get()).toBe(saved)
+  }
 })
