@@ -127,6 +127,8 @@ export interface BarkTestResult {
   deviceName: string
 }
 
+export type SpeedQuota = number | 'unlimited'
+
 export interface AppSettings {
   network: NetworkSettings
   notificationsEnabled: boolean
@@ -139,9 +141,9 @@ export interface AppSettings {
   launchMinimized: boolean
   defaultIntervalMs: number
   /** Maximum enabled keyword tasks allowed to poll every 100 ms. */
-  maxUltraFastSubscriptions: number
+  maxUltraFastSubscriptions: SpeedQuota
   /** Maximum enabled keyword tasks allowed to poll every 500 ms. */
-  maxFastSubscriptions: number
+  maxFastSubscriptions: SpeedQuota
   /** Number of expanded monitoring tasks visible before their list scrolls. */
   subscriptionVisibleCount: number
   theme: AppTheme
@@ -256,7 +258,7 @@ export interface BulkSubscriptionPatch {
 }
 
 export interface MonitorEvent {
-  type: 'snapshot' | 'new-item' | 'favorite-update' | 'favorite-progress' | 'progress' | 'qq-config' | 'network'
+  type: 'snapshot' | 'new-item' | 'favorite-update' | 'favorite-progress' | 'progress' | 'network'
   favoriteSnapshot?: FavoriteSnapshot
   networkRoute?: NetworkRoute
   subscriptions?: Subscription[]
@@ -296,10 +298,6 @@ export interface MercariPulseApi {
   saveBarkConfig(input: SaveBarkConfigInput): Promise<BarkConfig>
   removeBarkDevice(deviceId: string): Promise<BarkConfig>
   testBarkDevice(deviceId: string): Promise<BarkTestResult>
-  getQQBotConfig(): Promise<QQBotConfig>
-  saveQQBotConfig(input: SaveQQBotConfigInput): Promise<QQBotConfig>
-  testQQBot(botId: string): Promise<{ delivered: number; failed: number }>
-  syncQQCommandPanels(botId: string): Promise<QQCommandPanelSyncResult>
   openExternal(url: string): Promise<void>
   onMonitorEvent(listener: (event: MonitorEvent) => void): () => void
 }

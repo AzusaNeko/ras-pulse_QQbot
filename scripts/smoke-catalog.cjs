@@ -29,7 +29,7 @@ async function run() {
     subscriptions: [], recentItems: items, globalRecentItems: items, favorites: [],
     settings: { theme: 'emerald', network: { mode: 'direct' }, qqBots: [], subscriptionVisibleCount: 5 }
   }))
-  for (const channel of ['network:route', 'qqbot:get-config', 'bark:get-config', 'app:get-version']) {
+  for (const channel of ['network:route', 'bark:get-config', 'app:get-version']) {
     ipcMain.handle(channel, () => null)
   }
   ipcMain.handle('shell:open-external', (_, url) => { opened.push(url) })

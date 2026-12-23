@@ -97,7 +97,7 @@ function Preview({ preview, close, finish }: {
   return (
     <Modal title="导入预览" onClose={() => { if (!busy) close() }}>
       <div className="keyword-preview">
-        <p>{preview.fileName} · 新任务按文件顺序追加，本机已有任务保留原位置、历史和 QQ 关联。</p>
+        <p>{preview.fileName} · 新任务按文件顺序追加，本机已有任务保留原位置和历史。</p>
         <fieldset disabled={busy || !!error}>
           <div className="keyword-tabs">
             {(Object.keys(tabs) as (keyof typeof tabs)[]).map(key => (
@@ -180,7 +180,7 @@ export const KeywordTransfer = memo(function KeywordTransfer() {
   return (
     <section className="keyword-transfer">
       <h3>本地关键词配置</h3>
-      <p>仅迁移任务和监控选项。账号、QQ 绑定、代理、历史和收藏均不随文件迁移。</p>
+      <p>仅迁移任务和监控选项。账号、代理、历史和收藏均不随文件迁移。</p>
       <div className="keyword-buttons">
         <button className="secondary-button" disabled={busy} onClick={() => void transfer('export')}><Download />导出 JSON</button>
         <button className="secondary-button" disabled={busy} onClick={() => void transfer('import')}><Upload />导入并预览</button>

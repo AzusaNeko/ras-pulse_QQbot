@@ -2,6 +2,7 @@ import type { DeliveryHistory } from './listing-delivery'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { defaultNetwork, validateNetwork } from '../shared/network'
+import { normalizeSpeedQuota } from '../shared/intervals'
 import { defaultTheme, resolveTheme } from '../shared/themes'
 import type { AppSettings, BarkDevice, BarkSettings, FavoriteItem, LogEntry, MercariItem, QQBotKeyword, Subscription } from '../shared/types'
 import { buildMercariItemUrl, isMercariShopsItem, MERCARI_SHOPS_ITEM_TYPE } from './mercari-item-url'
@@ -221,11 +222,6 @@ function normalizeLogs(value: unknown): LogEntry[] {
       || typeof candidate.message !== 'string' || !['debug', 'info', 'warn', 'error'].includes(candidate.level ?? '')) return []
     return [{ id: candidate.id, timestamp: candidate.timestamp, message: candidate.message, level: candidate.level as LogEntry['level'] }]
   }).slice(0, 500)
-}
-
-function normalizeSpeedQuota(value: unknown, fallback: number): number {
-  const numeric = Number(value)
-  return Number.isFinite(numeric) ? Math.max(0, Math.min(20, Math.trunc(numeric))) : fallback
 }
 
 function storedNetwork(value: unknown): AppSettings['network'] {

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { countSpeedSlots, FAST_INTERVAL_MS, NORMAL_INTERVALS, ULTRA_FAST_INTERVAL_MS } from '../shared/intervals'
+import { countSpeedSlots, FAST_INTERVAL_MS, NORMAL_INTERVALS, speedLimit, ULTRA_FAST_INTERVAL_MS } from '../shared/intervals'
 import { changedFields, planKeywords, type KeywordConfig, type KeywordPreview, type KeywordRow } from '../shared/keyword-config'
 import { validateMode } from '../shared/search-mode'
 import type { Subscription } from '../shared/types'
@@ -127,7 +127,10 @@ export function previewKeywords(contents: string, state: PersistedState, fileNam
     }
   })
   const used = countSpeedSlots(state.subscriptions)
-  const remaining = { ultra: state.settings.maxUltraFastSubscriptions - used.ultra, fast: state.settings.maxFastSubscriptions - used.fast }
+  const remaining = {
+    ultra: speedLimit(state.settings.maxUltraFastSubscriptions) - used.ultra,
+    fast: speedLimit(state.settings.maxFastSubscriptions) - used.fast
+  }
   const preview: KeywordPreview = { token: randomUUID(), rows, fileName, backupPath, remaining }
   return { preview, revision: revision(state) }
 }

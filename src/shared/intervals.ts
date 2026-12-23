@@ -1,4 +1,17 @@
-import type { Subscription } from './types'
+import type { SpeedQuota, Subscription } from './types'
+
+export const MAX_QUOTA = 20
+
+export function normalizeSpeedQuota(value: unknown, fallback: SpeedQuota = 0): SpeedQuota {
+  if (value === 'unlimited') return value
+  const numeric = Number(value)
+  return Number.isFinite(numeric) ? Math.max(0, Math.min(MAX_QUOTA, Math.trunc(numeric))) : fallback
+}
+
+/** Infinity is only used for capacity calculations, never saved in JSON. */
+export function speedLimit(quota: SpeedQuota): number {
+  return quota === 'unlimited' ? Infinity : quota
+}
 
 export const ULTRA_FAST_INTERVAL_MS = 100
 export const FAST_INTERVAL_MS = 500

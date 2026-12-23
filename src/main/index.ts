@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, screen, session, shell, Tray } from 'electron'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { AppSettings, PreferencePatch, BarkTestResult, BulkSubscriptionPatch, FavoriteUpdate, MercariItem, NewSubscription, QQBotAccount, QQBotConfig, QQBotTarget, SaveBarkConfigInput, SaveQQBotConfigInput, Subscription } from '../shared/types'
+import type { AppSettings, PreferencePatch, BarkTestResult, BulkSubscriptionPatch, FavoriteUpdate, MercariItem, NewSubscription, SaveBarkConfigInput, Subscription } from '../shared/types'
 import { BarkSettingsManager } from './bark-settings'
 import { BarkNotifier } from './bark-notifier'
 import { MercariClient } from './mercari-client'
@@ -14,9 +14,7 @@ import { MonitorEngine } from './monitor-engine'
 import { registerKeywordIpc } from './keyword-ipc'
 import { registerUpdateIpc } from './update-ipc'
 import { JsonStore } from './store'
-import { QQBotNotifier } from './qq-bot-notifier'
 import { SecretStore } from './secret-store'
-import { parseQQKeywordCommand, qqKeywordHelp } from './qq-keyword-command'
 
 const currentDir = fileURLToPath(new URL('.', import.meta.url))
 let window: BrowserWindow | null = null
@@ -25,10 +23,8 @@ let quitting = false
 let engine: MonitorEngine
 const MARKET_PARTITION = 'mercari-monitor'
 let network: MercariNetwork
-let secretStore: SecretStore
 let barkSecretStore: SecretStore
 let barkNotifier: BarkNotifier
-const qqNotifiers = new Map<string, QQBotNotifier>()
 const activeNotifications = new Set<Notification>()
 const imageToastWindows = new Set<BrowserWindow>()
 
@@ -279,39 +275,7 @@ function registerIpc(): void {
   ipcMain.handle('monitor:update', (_event, id: string, patch: Partial<Subscription>) => engine.update(id, patch))
   ipcMain.handle('monitor:reorder', (_event, ids: string[]) => engine.reorder(ids))
   ipcMain.handle('monitor:update-all', (_event, patch: BulkSubscriptionPatch) => engine.updateAll(patch))
-  ipcMain.handle('monitor:remove', async (_event, id: string, removeRelatedItems: boolean) => {
-    const snapshot = engine.snapshot()
-    const subscription = snapshot.subscriptions.find((entry) => entry.id === id)
-    if (!subscription) throw new Error('未找到该关键词监控')
-    const normalizedKeyword = subscription.keyword.toLocaleLowerCase()
-    const affectedBots = snapshot.settings.qqBots.map((bot) => ({
-      bot,
-      targets: bot.targets.filter((target) => target.keywords.some((entry) => entry.keyword.toLocaleLowerCase() === normalizedKeyword))
-    })).filter((entry) => entry.targets.length > 0)
-    const cleanedBots = snapshot.settings.qqBots.map((bot) => ({
-      ...bot,
-      targets: bot.targets.map((target) => ({
-        ...target,
-        keywords: target.keywords.filter((entry) => entry.keyword.toLocaleLowerCase() !== normalizedKeyword)
-      }))
-    }))
-    await engine.remove(id, removeRelatedItems)
-    if (affectedBots.length) {
-      await engine.updateSettings({ qqBots: cleanedBots })
-      const targetCount = affectedBots.reduce((count, entry) => count + entry.targets.length, 0)
-      void engine.recordDiagnostic('info', `管理员移除了关键词“${subscription.keyword}”，已从 ${targetCount} 个 QQ 目标的订阅列表中同步移除。`)
-      void Promise.allSettled(affectedBots.filter(({ bot }) => bot.enabled).map(({ bot, targets }) =>
-        getQQNotifier(bot.id).sendKeywordRemovedByAdmin(subscription.keyword, targets, bot)
-      )).then((outcomes) => {
-        for (const outcome of outcomes) {
-          if (outcome.status === 'rejected') {
-            void engine.recordDiagnostic('warn', `关键词“${subscription.keyword}”的 QQ 管理员移除通知发送失败：${outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason)}`)
-          }
-        }
-      })
-    }
-    return engine.snapshot()
-  })
+  ipcMain.handle('monitor:remove', (_event, id: string, removeRelatedItems: boolean) => engine.remove(id, removeRelatedItems))
   ipcMain.handle('monitor:dismiss-item', (_event, subscriptionId: string | null, itemId: string) => engine.dismissRecentItem(subscriptionId, itemId))
   ipcMain.handle('favorites:add', (_event, item: MercariItem) => engine.addFavorite(item))
   ipcMain.handle('favorites:check', (_event, itemId?: string) => engine.checkFavorites(itemId))
@@ -364,49 +328,6 @@ function registerIpc(): void {
     await barkNotifier.sendTest(device, snapshot.settings.bark, snapshot.globalRecentItems[0])
     return { deviceId: device.id, deviceName: device.name }
   })
-  const readQQConfig = async (): Promise<QQBotConfig> => ({
-    bots: await Promise.all(engine.settings().qqBots.map(async bot => ({
-      ...bot, secretConfigured: await secretStore.has(bot.id)
-    })))
-  })
-  ipcMain.handle('qqbot:get-config', readQQConfig)
-  ipcMain.handle('qqbot:save-config', async (_event, input: SaveQQBotConfigInput): Promise<QQBotConfig> => {
-    const bot = input.bot
-    if (!bot.id?.trim()) throw new Error('缺少 QQ 机器人标识')
-    const appId = bot.appId.trim()
-    if (bot.enabled && !appId) throw new Error('开启 QQ 推送前请填写 AppID')
-    const targets = deduplicateQQTargets(bot.targets.map((target) => ({
-      ...target,
-      botId: bot.id,
-      targetId: target.targetId.trim(),
-      label: target.label.trim(),
-      enabled: Boolean(target.enabled)
-    })).filter((target) => target.targetId))
-    const secret = input.appSecret?.trim()
-    if (bot.enabled && !secret && !await secretStore.has(bot.id)) throw new Error('开启 QQ 推送前请填写 AppSecret')
-    const savedBot: QQBotAccount = {
-      id: bot.id, enabled: bot.enabled, appId, targets, commandPanelIds: bot.commandPanelIds ?? {}
-    }
-    const save = () => engine.saveQQBot(savedBot)
-    if (secret) await secretStore.replaceWithRollback(bot.id, secret, save)
-    else await save()
-    await connectQQBots()
-    return readQQConfig()
-  })
-  ipcMain.handle('qqbot:test', async (_event, botId: string) => {
-    const snapshot = engine.snapshot()
-    const bot = snapshot.settings.qqBots.find((entry) => entry.id === botId)
-    if (!bot) throw new Error('未找到 QQ 机器人配置')
-    return getQQNotifier(bot.id).sendTest(bot, snapshot.globalRecentItems[0])
-  })
-  ipcMain.handle('qqbot:sync-command-panels', async (_event, botId: string) => {
-    const settings = engine.settings()
-    const bot = settings.qqBots.find((entry) => entry.id === botId)
-    if (!bot) throw new Error('未找到 QQ 机器人配置')
-    const result = await getQQNotifier(bot.id).syncCommandPanels(bot)
-    await engine.updateSettings({ qqBots: settings.qqBots.map((entry) => entry.id === bot.id ? { ...entry, commandPanelIds: result.panelIds } : entry) })
-    return result
-  })
   ipcMain.handle('network:route', () => network.route)
   ipcMain.handle('network:test', (_event, input: NetworkSettings) => network.test(input))
   ipcMain.handle('network:save', async (_event, input: NetworkSettings) => {
@@ -427,111 +348,9 @@ function registerIpc(): void {
   })
 }
 
-function deduplicateQQTargets(targets: QQBotTarget[]): QQBotTarget[] {
-  const result = new Map<string, QQBotTarget>()
-  for (const target of targets) {
-    const normalized: QQBotTarget = { ...target, targetId: target.targetId.trim(), label: target.label.trim() }
-    const key = normalized.targetId ? `${normalized.type}:${normalized.targetId}` : `draft:${normalized.id}`
-    const previous = result.get(key)
-    if (!previous) { result.set(key, normalized); continue }
-    const preferred = normalized.label && !previous.label ? normalized : previous
-    const other = preferred === previous ? normalized : previous
-    const keywords = [...preferred.keywords]
-    for (const incoming of other.keywords) {
-      const existing = keywords.find((entry) => entry.keyword.toLocaleLowerCase() === incoming.keyword.toLocaleLowerCase())
-      if (!existing) keywords.push(incoming)
-      else existing.excludeKeywords = [...new Set([...existing.excludeKeywords, ...incoming.excludeKeywords])]
-    }
-    result.set(key, { ...preferred, enabled: preferred.enabled || other.enabled, detectedNickname: preferred.detectedNickname ?? other.detectedNickname, keywords })
-  }
-  return [...result.values()]
-}
-
-/**
- * QQ 会在收到消息时再次构造 replyTarget；它的临时 id 不一定等于本地
- * 配置中手工创建目标的 id。对同一机器人而言，真正稳定的身份是会话类型
- * 与 openid（targetId），而不是本地记录 id。
- */
-function isSameQQTarget(left: QQBotTarget, right: QQBotTarget): boolean {
-  return left.id === right.id || (
-    left.botId === right.botId &&
-    left.type === right.type &&
-    Boolean(left.targetId.trim()) &&
-    left.targetId.trim() === right.targetId.trim()
-  )
-}
-
-function replaceBotTargets(botId: string, transform: (targets: QQBotTarget[]) => QQBotTarget[]): Promise<unknown> {
-  const settings = engine.settings()
-  return engine.updateSettings({ qqBots: settings.qqBots.map((bot) => bot.id === botId ? { ...bot, targets: deduplicateQQTargets(transform(bot.targets)) } : bot) })
-}
-
-function getQQNotifier(botId: string): QQBotNotifier {
-  const existing = qqNotifiers.get(botId)
-  if (existing) return existing
-  const notifier = new QQBotNotifier(secretStore, async (target) => {
-    const bot = engine.settings().qqBots.find((entry) => entry.id === target.botId)
-    if (!bot) return
-    const current = bot.targets.find((entry) => isSameQQTarget(entry, target))
-    if (!current) {
-      await replaceBotTargets(target.botId, (targets) => [...targets, target])
-      console.info(`已自动发现 QQ 推送目标：${target.type}:${target.targetId}`)
-    } else if (target.detectedNickname && target.detectedNickname !== current.detectedNickname) {
-      await replaceBotTargets(target.botId, (targets) => targets.map((entry) => isSameQQTarget(entry, target) ? { ...entry, detectedNickname: target.detectedNickname } : entry))
-    }
-  }, async (target, content) => {
-    const command = parseQQKeywordCommand(content)
-    if (!command) return '指令错误 可以先在帮助中查看指令'
-    if (command.type === 'help') return qqKeywordHelp()
-    const bot = engine.settings().qqBots.find((entry) => entry.id === target.botId)
-    const currentTarget = bot?.targets.find((entry) => isSameQQTarget(entry, target))
-    if (!bot || !currentTarget) return '目标初始化中，请稍后再试。'
-    if (command.type === 'bind') {
-      await replaceBotTargets(bot.id, (targets) => targets.map((entry) => isSameQQTarget(entry, target) ? { ...entry, label: command.name } : entry))
-      return `已绑定当前${target.type === 'group' ? '群聊' : '私聊'}为“${command.name}”。`
-    }
-    if (!currentTarget.label.trim()) return '请先完成绑定后再使用其他指令。请发送：/bind 名称'
-    if (command.type === 'list') return currentTarget.keywords.length ? `你的监控关键词：\n${currentTarget.keywords.map((entry, index) => `${index + 1}. ${entry.keyword}${entry.excludeKeywords.length ? `（屏蔽：${entry.excludeKeywords.join('、')}）` : ''}`).join('\n')}` : `你还没有订阅关键词。\n\n${qqKeywordHelp()}`
-    if (command.type === 'clear') {
-      if (!command.confirmed) return `将清除当前${target.type === 'group' ? '群聊' : '私聊'}的全部 ${currentTarget.keywords.length} 个关键词订阅。\n如确认，请发送：/clear confirm`
-      await replaceBotTargets(bot.id, (targets) => targets.map((entry) => isSameQQTarget(entry, target) ? { ...entry, keywords: [] } : entry))
-      return '已清除当前会话的全部关键词订阅。不会影响其他用户、群聊或机器人。'
-    }
-    const normalized = command.keyword.toLocaleLowerCase()
-    if (command.type === 'add') {
-      try {
-        const added = await engine.subscribeQQ(currentTarget, { keyword: command.keyword, excludeKeywords: command.excludeKeywords })
-        return added ? `已添加关键词“${command.keyword}”。` : `你已经订阅了“${command.keyword}”。`
-      } catch {
-        return '未能添加监控，请联系管理员检查监控配额和存储空间后重试。'
-      }
-    }
-    const matching = currentTarget.keywords.find((entry) => entry.keyword.toLocaleLowerCase() === normalized)
-    if (!matching) return `你尚未订阅“${command.keyword}”。`
-    if (command.type === 'add-exclude') {
-      const additions = command.excludeKeywords.filter((term) => !matching.excludeKeywords.some((known) => known.toLocaleLowerCase() === term.toLocaleLowerCase()))
-      if (!additions.length) return `“${matching.keyword}”中的这些屏蔽词已存在。`
-      await replaceBotTargets(bot.id, (targets) => targets.map((entry) => isSameQQTarget(entry, target) ? { ...entry, keywords: entry.keywords.map((keyword) => keyword.keyword.toLocaleLowerCase() === normalized ? { ...keyword, excludeKeywords: [...keyword.excludeKeywords, ...additions] } : keyword) } : entry))
-      return `已为“${matching.keyword}”添加屏蔽词：${additions.join('、')}。`
-    }
-    await replaceBotTargets(bot.id, (targets) => targets.map((entry) => isSameQQTarget(entry, target) ? { ...entry, keywords: entry.keywords.filter((keyword) => keyword.keyword.toLocaleLowerCase() !== normalized) } : entry))
-    return `已移除关键词“${matching.keyword}”。`
-  }, (level, message) => void engine.recordDiagnostic(level, message).catch((error) => console.error(`QQ 诊断日志写入失败：${error}`)),
-  network.fetch)
-  qqNotifiers.set(botId, notifier)
-  return notifier
-}
-
-async function connectQQBots(): Promise<void> {
-  const bots = engine.settings().qqBots
-  for (const [id, notifier] of qqNotifiers) if (!bots.some((bot) => bot.id === id && bot.enabled)) notifier.stop()
-  await Promise.all(bots.filter((bot) => bot.enabled).map((bot) => getQQNotifier(bot.id).connect(bot)))
-}
-
 app.whenReady().then(async () => {
   if (!hasSingleInstanceLock) return
   const userData = app.getPath('userData')
-  secretStore = new SecretStore(join(userData, 'qqbot-secret.dat'))
   barkSecretStore = new SecretStore(join(userData, 'bark-device-keys.dat'), 'Bark 设备密钥')
   network = new MercariNetwork(
     session.fromPartition(MARKET_PARTITION),
@@ -554,12 +373,6 @@ app.whenReady().then(async () => {
     (level, message) => void engine.recordDiagnostic(level, message).catch((error) => console.error(`Bark 诊断日志写入失败：${error}`))
   )
   syncWindowsStartup(engine.settings())
-  const storedBots = engine.settings().qqBots
-  const normalizedBots = storedBots.map((bot) => ({ ...bot, targets: deduplicateQQTargets(bot.targets) }))
-  if (normalizedBots.some((bot, index) => bot.targets.length !== storedBots[index]?.targets.length)) {
-    await engine.updateSettings({ qqBots: normalizedBots })
-  }
-  engine.on('qqConfig', () => broadcast({ type: 'qq-config' }))
   // Coalesce idle task timestamps. A full snapshot supersedes every queued
   // heartbeat, so an old task can never replace a just-edited one.
   const progress = new Map<string, Subscription>()
@@ -585,11 +398,6 @@ app.whenReady().then(async () => {
         void engine.recordDiagnostic('warn', 'Bark 手机推送发生未预期错误，已停止本次发送。')
       })
     }
-    for (const bot of plan.bots) {
-      void getQQNotifier(bot.id).sendItem(item, bot).catch(error => {
-        console.error('QQ 推送失败：' + (error instanceof Error ? error.message : String(error)))
-      })
-    }
   })
   engine.on('favoriteProgress', favoriteSnapshot => broadcast({ type: 'favorite-progress', favoriteSnapshot }))
   engine.on('favoriteUpdate', (favoriteUpdate) => {
@@ -601,7 +409,6 @@ app.whenReady().then(async () => {
     })
   })
   registerIpc()
-  void connectQQBots().catch((error) => console.error(`QQ 机器人自动连接失败：${error instanceof Error ? error.message : String(error)}`))
   createWindow()
   createTray()
 
@@ -615,7 +422,6 @@ app.on('second-instance', () => {
 app.on('before-quit', () => {
   quitting = true
   engine?.stop()
-  for (const notifier of qqNotifiers.values()) notifier.stop()
 })
 
 app.on('window-all-closed', () => {

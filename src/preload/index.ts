@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { AppUpdateState, UpdateAction } from '../shared/app-update'
 import type { NetworkSettings } from '../shared/network'
-import type { PreferencePatch, BulkSubscriptionPatch, MercariItem, MonitorEvent, NewSubscription, QQCommandPanelSyncResult, SaveBarkConfigInput, SaveQQBotConfigInput, Subscription } from '../shared/types'
+import type { PreferencePatch, BulkSubscriptionPatch, MercariItem, MonitorEvent, NewSubscription, SaveBarkConfigInput, Subscription } from '../shared/types'
 
 contextBridge.exposeInMainWorld('mercariPulse', {
   getAppVersion: () => ipcRenderer.invoke('app:get-version'),
@@ -38,10 +38,6 @@ contextBridge.exposeInMainWorld('mercariPulse', {
   saveBarkConfig: (input: SaveBarkConfigInput) => ipcRenderer.invoke('bark:save-config', input),
   removeBarkDevice: (deviceId: string) => ipcRenderer.invoke('bark:remove-device', deviceId),
   testBarkDevice: (deviceId: string) => ipcRenderer.invoke('bark:test-device', deviceId),
-  getQQBotConfig: () => ipcRenderer.invoke('qqbot:get-config'),
-  saveQQBotConfig: (input: SaveQQBotConfigInput) => ipcRenderer.invoke('qqbot:save-config', input),
-  testQQBot: (botId: string) => ipcRenderer.invoke('qqbot:test', botId),
-  syncQQCommandPanels: (botId: string): Promise<QQCommandPanelSyncResult> => ipcRenderer.invoke('qqbot:sync-command-panels', botId),
   openExternal: (url: string) => ipcRenderer.invoke('shell:open-external', url),
   onMonitorEvent: (listener: (event: MonitorEvent) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, value: MonitorEvent): void => listener(value)

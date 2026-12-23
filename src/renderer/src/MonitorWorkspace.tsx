@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent, type JSX } from 'react'
 import {
+  ArrowLeftRight,
   Ban,
   ChevronDown,
   GripVertical,
@@ -16,11 +17,11 @@ import type {
   BulkSubscriptionPatch,
   MonitorStatus,
   NewSubscription,
-  QQBotTarget,
   Subscription
 } from '../../shared/types'
 import {
   countSpeedSlots,
+  speedLimit,
   speedTier,
   NORMAL_INTERVALS,
   FAST_INTERVAL_MS,
@@ -225,7 +226,6 @@ function SubscriptionCard({
   select,
   count,
   item,
-  qqTargets,
   ultraFastAtCapacity,
   fastAtCapacity,
   initialSyncing,
@@ -244,7 +244,6 @@ function SubscriptionCard({
   count: number
   select: () => void
   item: Subscription
-  qqTargets: QQBotTarget[]
   ultraFastAtCapacity: boolean
   fastAtCapacity: boolean
   initialSyncing: boolean
@@ -280,9 +279,6 @@ function SubscriptionCard({
     setExcludeInput('')
     setAddingExclusions(false)
   }
-  const qqSubscribers = qqTargets.filter((target) =>
-    target.keywords.some((keyword) => keyword.keyword.toLocaleLowerCase() === item.keyword.toLocaleLowerCase())
-  )
   return (
     <article
       className={`subscription-card ${selected ? 'selected' : ''} status-${item.status} ${item.error ? 'has-error' : ''} ${dragging ? 'dragging' : ''} ${dropTarget ? 'drop-target' : ''}`}
@@ -399,18 +395,6 @@ function SubscriptionCard({
               Windows 弹窗
             </label>
           </div>
-          {qqSubscribers.length > 0 && (
-            <div className="subscription-qq-targets">
-              <b>QQ 推送：</b>
-              {qqSubscribers.map((target) => (
-                <span key={target.id} title={target.targetId}>
-                  {target.type === 'group' ? '群聊' : '私聊'} · {target.label || target.detectedNickname || target.targetId}
-                  {target.detectedNickname && target.label ? `（${target.detectedNickname}）` : ''}
-                  {!target.enabled ? '（已停用）' : ''}
-                </span>
-              ))}
-            </div>
-          )}
           {addingExclusions && (
             <form
               className="exclude-editor"
@@ -614,7 +598,7 @@ export function MonitorWorkspace({
   action: Action
   setNotice: (message: string) => void
 }): JSX.Element {
-  const [modal, setModal] = useState<'add' | 'bulk'>()
+  const [modal, setModal] = useState<'add' | 'bulk' | 'transfer'>()
   const [refreshing, setRefreshing] = useState(false)
   const [itemFilter, setItemFilter] = useViewChoice<string>('selectedTask', 'all')
   const [pendingRemoval, setPendingRemoval] = useState<Subscription | null>(null)
@@ -622,7 +606,6 @@ export function MonitorWorkspace({
   const [dragOverSubscriptionId, setDragOverSubscriptionId] = useState<string | undefined>()
 
   const slots = useMemo(() => countSpeedSlots(snapshot.subscriptions), [snapshot.subscriptions])
-  const qqTargets = useMemo(() => snapshot.settings.qqBots.flatMap((bot) => bot.targets), [snapshot.settings.qqBots])
   const itemCounts = useMemo(() => {
     const counts = new Map<string, number>()
     for (const item of snapshot.recentItems) counts.set(item.subscriptionId, (counts.get(item.subscriptionId) ?? 0) + 1)
@@ -686,10 +669,12 @@ export function MonitorWorkspace({
             <SlidersHorizontal />
           </button>
         </div>
-        <button className="primary new-task" onClick={add}>
-          <Plus />
-          新增监控
-        </button>
+        <div className="task-buttons">
+          <button className="primary new-task" onClick={add}><Plus />新增监控</button>
+          <button className="secondary-button" onClick={() => setModal('transfer')} title="导入或导出关键词配置">
+            <ArrowLeftRight />导入 / 导出
+          </button>
+        </div>
         <button className="all-tasks" aria-pressed={itemFilter === 'all'} onClick={() => setItemFilter('all')}>
           <Layers />
           全部动态<span>{snapshot.globalRecentItems.length}</span>
@@ -703,7 +688,6 @@ export function MonitorWorkspace({
                 select={() => setItemFilter(item.id)}
                 count={itemCounts.get(item.id) ?? 0}
                 item={item}
-                qqTargets={qqTargets}
                 initialSyncing={snapshot.initialSyncingSubscriptionIds.includes(item.id)}
                 dragging={draggingSubscriptionId === item.id}
                 dropTarget={dragOverSubscriptionId === item.id && draggingSubscriptionId !== item.id}
@@ -724,11 +708,11 @@ export function MonitorWorkspace({
                 }}
                 ultraFastAtCapacity={
                   (!item.enabled || speedTier(item.intervalMs) !== 'ultra') &&
-                  slots.ultra >= snapshot.settings.maxUltraFastSubscriptions
+                  slots.ultra >= speedLimit(snapshot.settings.maxUltraFastSubscriptions)
                 }
                 fastAtCapacity={
                   (!item.enabled || speedTier(item.intervalMs) !== 'fast') &&
-                  slots.fast >= snapshot.settings.maxFastSubscriptions
+                  slots.fast >= speedLimit(snapshot.settings.maxFastSubscriptions)
                 }
                 onChange={(id, patch) => void action(window.mercariPulse.updateSubscription(id, patch))}
                 onResync={async (id) => {
@@ -764,6 +748,11 @@ export function MonitorWorkspace({
             return ok
           }}
         />
+      )}
+      {modal === 'transfer' && (
+        <Modal title="导入 / 导出" onClose={() => setModal(undefined)}>
+          <KeywordTransfer />
+        </Modal>
       )}
       {modal === 'bulk' && (
         <Modal title="统一管理" onClose={() => setModal(undefined)}>
@@ -809,7 +798,7 @@ export function MonitorWorkspace({
       )}
       {pendingRemoval && (
         <Modal title="取消监控" onClose={() => setPendingRemoval(null)}>
-          <p>停止监控“{pendingRemoval.keyword}”后，要保留已有的商品动态吗？关联的 QQ 订阅也会移除。</p>
+          <p>停止监控“{pendingRemoval.keyword}”后，要保留已有的商品动态吗？</p>
           <div className="modal-actions">
             <button className="text-button" onClick={() => remove(false)}>
               保留动态

@@ -148,7 +148,8 @@ input[type=checkbox] { margin: 0; width: 15px; height: 15px; }
 .rail-heading h1 { font-size: 17px; margin-right: 4px; }
 .counter { display: inline-block; background: var(--hover); border: 1px solid var(--border); color: var(--secondary); font-size: 12px; padding: 0 7px; line-height: 20px; border-radius: 7px; }
 .rail-heading .counter { margin-right: auto; }
-.new-task { margin: 13px 5px 18px; min-height: 39px; }
+.task-buttons { margin: 13px 5px 18px; display: flex; gap: 8px; min-height: 39px; }
+.task-buttons .new-task { flex: 1; }
 .all-tasks { display: flex; align-items: center; gap: 10px; padding: 11px 13px; font-size: 14px; font-weight: 600; color: var(--secondary); border-radius: 9px; }
 .all-tasks span { margin-left: auto; font-size: 13px; }
 .all-tasks:hover { background: var(--hover); }
@@ -184,7 +185,6 @@ input[type=checkbox] { margin: 0; width: 15px; height: 15px; }
 .task-frequency { justify-content: space-between; }
 .subscription-details label { font-size: 12px; }
 .subscription-details select.inline-interval { width: auto; max-width: 100%; height: 30px; padding: 2px 6px; font-size: 12px; }
-.subscription-qq-targets { display: flex; flex-wrap: wrap; gap: 5px; color: var(--muted); overflow-wrap: anywhere; }
 .mode-label { color: var(--accent); font-size: 12px; }
 button.mode-label:hover { text-decoration: underline; }
 .mode-editor .secondary-button, .mode-editor .text-button, .exclude-editor button { min-height: 30px; padding: 5px 9px; font-size: 12px; }
@@ -304,48 +304,44 @@ button.mode-label:hover { text-decoration: underline; }
 .log-entry.debug b { color: var(--muted); }
 
 /* Preferences, notification channels and forms */
-.preferences, .qq-page { max-width: 1200px; }
+.preferences { max-width: 1200px; }
 .preferences-layout { display: grid; grid-template-columns: 185px minmax(0,1fr); gap: 28px; align-items: start; }
 .preferences-tabs { display: grid; gap: 5px; position: sticky; top: 20px; }
 .preferences-tabs button { color: var(--secondary); justify-content: start; padding: 12px 14px; gap: 11px; border-radius: 9px; }
 .preferences-tabs button:hover { background: var(--hover); }
 .preferences-tabs button[aria-pressed=true] { background: var(--soft); color: var(--accent); font-weight: 600; }
-.settings-panel, .qq-panel, .bark-panel { background: var(--pane); padding: 24px; border: 1px solid var(--line); border-radius: 14px; }
+.settings-panel, .bark-panel { background: var(--pane); padding: 24px; border: 1px solid var(--line); border-radius: 14px; }
 .settings-panel h2 { margin-bottom: 16px; }
-.setting-row, .qq-panel-heading, .qq-target-heading, .bark-panel-heading, .bark-device-heading, .bark-actions {
+.setting-row, .bark-panel-heading, .bark-device-heading, .bark-actions {
   display: flex; gap: 18px; align-items: center; justify-content: space-between;
 }
 .setting-row { padding: 16px 0; border-top: 1px solid var(--line); }
 .setting-row:last-child { padding-bottom: 0; }
 .setting-row > div { display: grid; gap: 4px; }
-.setting-row small, .help, .qq-panel-heading div span, .qq-target-heading span, .bark-panel-heading div span, .bark-device-heading span, .bark-actions span, .qq-command-hint {
+.setting-row small, .help, .bark-panel-heading div span, .bark-device-heading span, .bark-actions span {
   font-size: 12px; color: var(--muted); line-height: 1.75;
 }
-.setting-row select, .setting-row input.quota-input[type=number] { width: auto; min-width: 84px; }
+.setting-row select { width: auto; min-width: 84px; }
 .setting-row .app-version-badge { color: var(--muted); font-size: 13px; }
-.qq-panel + .qq-panel { margin-top: 18px; }
-.qq-panel-heading div, .qq-target-heading div, .bark-panel-heading div, .bark-device-heading div { display: grid; gap: 4px; }
-.qq-fields, .bark-global-fields, .field-grid, .bulk-task-manager { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 15px; }
-.qq-fields, .bark-global-fields { margin: 22px 0; }
+.bark-panel-heading div, .bark-device-heading div { display: grid; gap: 4px; }
+.bark-global-fields, .field-grid, .bulk-task-manager { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 15px; }
+.bark-global-fields { margin: 22px 0; }
 .bark-global-fields { grid-template-columns: minmax(0,1fr) 136px auto; align-items: end; }
 .bark-global-fields label.bark-image-check { height: 37px; }
-.qq-fields input, .bark-global-fields input:not([type=checkbox]), .bark-global-fields select, .add-monitor label > input:not([type=checkbox]), .field-grid select, .bulk-task-manager select { display: block; margin-top: 6px; }
-.qq-fields em, .bark-key-field em { color: var(--positive); font-style: normal; font-size: 11px; }
-.qq-target-heading, .bark-device-heading { padding: 18px 0 12px; border-top: 1px solid var(--line); }
-.qq-targets, .bark-devices { display: grid; gap: 10px; }
-.qq-target, .bark-device {
+.bark-global-fields input:not([type=checkbox]), .bark-global-fields select, .add-monitor label > input:not([type=checkbox]), .field-grid select, .bulk-task-manager select { display: block; margin-top: 6px; }
+.bark-key-field em { color: var(--positive); font-style: normal; font-size: 11px; }
+.bark-device-heading { padding: 18px 0 12px; border-top: 1px solid var(--line); }
+.bark-devices { display: grid; gap: 10px; }
+.bark-device {
   display: grid; align-items: center; gap: 10px; padding: 12px; background: var(--field);
   border-radius: 10px; border: 1px solid var(--line);
 }
-.qq-target { grid-template-columns: auto 106px minmax(90px,1fr) minmax(110px,1.3fr) auto; }
-.qq-target-nickname { grid-row: 2; grid-column: 3 / 5; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .bark-device { grid-template-columns: auto minmax(90px,1fr) minmax(135px,1.3fr) auto auto; align-items: end; }
 .bark-device .switch { margin-bottom: 9px; }
 .bark-key-field { display: grid; gap: 5px; }
-.qq-empty, .bark-empty { border: 1px dashed var(--border); color: var(--muted); border-radius: 10px; padding: 28px 14px; text-align: center; font-size: 13px; }
+.bark-empty { border: 1px dashed var(--border); color: var(--muted); border-radius: 10px; padding: 28px 14px; text-align: center; font-size: 13px; }
 .bark-http-warning { color: var(--warning); display: grid; margin-bottom: 18px; }
-.qq-actions, .bark-actions { display: flex; align-items: center; margin-top: 20px; gap: 10px; flex-wrap: wrap; }
-.qq-command-hint { margin-top: 18px; }
+.bark-actions { display: flex; align-items: center; margin-top: 20px; gap: 10px; flex-wrap: wrap; }
 code { font: 12px Consolas, monospace; padding: 3px 6px; color: var(--secondary); background: var(--hover); border-radius: 4px; }
 .theme-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px,1fr)); gap: 12px; margin-top: 20px; }
 .theme-options button { display: grid; text-align: left; gap: 9px; font-size: 13px; color: var(--secondary); }

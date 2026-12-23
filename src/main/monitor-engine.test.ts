@@ -264,6 +264,26 @@ describe('MonitorEngine baseline', () => {
     engine.stop()
   })
 
+  it('keeps unlimited distinct from disabled when adding, switching and resuming tasks', async () => {
+    const engine = new MonitorEngine(new FakeSource(), new MemoryStore())
+    await engine.start()
+    try {
+      await engine.updatePreferences({ maxUltraFastSubscriptions: 'unlimited', maxFastSubscriptions: 0 })
+      await expect(engine.add({ keyword: 'disabled', intervalMs: 500 })).rejects.toThrow('配额已满')
+      for (let i = 0; i < 22; i++) await engine.add({ keyword: 'test' + i, intervalMs: 100 })
+      const id = engine.snapshot().subscriptions[0].id
+      await engine.update(id, { enabled: false })
+      await engine.update(id, { enabled: true })
+      await expect(engine.updatePreferences({ maxUltraFastSubscriptions: 20 })).rejects.toThrow('22 个关键词')
+      expect(engine.settings().maxUltraFastSubscriptions).toBe('unlimited')
+      await engine.updatePreferences({ maxFastSubscriptions: 'unlimited' })
+      for (const row of engine.snapshot().subscriptions) await engine.update(row.id, { intervalMs: 500 })
+      await engine.updatePreferences({ maxUltraFastSubscriptions: 0 })
+      await expect(engine.update(id, { intervalMs: 100 })).rejects.toThrow('配额已满')
+      expect(engine.snapshot().subscriptions.every(row => row.enabled && row.intervalMs === 500)).toBe(true)
+    } finally { engine.stop() }
+  })
+
   it('persists a manually arranged subscription order', async () => {
     const engine = new MonitorEngine(new FakeSource(), new MemoryStore())
     await engine.start()
@@ -1077,7 +1097,7 @@ describe('cross-keyword activity', () => {
     } finally { engine.stop() }
   })
 
-  it('delivers once per destination, allowing a later keyword to reach its own recipients', async () => {
+  it('keeps QQ dormant while a later keyword can still enable desktop delivery', async () => {
     const { engine, id, second, source, events } = await pair()
     try {
       await engine.update(id, { windowsNotificationsEnabled: false })
@@ -1097,15 +1117,17 @@ describe('cross-keyword activity', () => {
         for (const bot of plan.bots) deliveries.push(...bot.targets.map(target => target.targetId))
       })
       await engine.checkNow(id)
-      expect(deliveries).toEqual(['phone', 'g'])
+      expect(deliveries).toEqual(['phone'])
+      expect(engine.snapshot().settings.qqBots).toEqual([])
+      expect(engine.settings().qqBots[0].targets).toHaveLength(2)
       await engine.dismissRecentItem(null, 'shared')
       await engine.checkNow(second)
-      expect(deliveries).toEqual(['phone', 'g', 'desktop', 'p'])
+      expect(deliveries).toEqual(['phone', 'desktop'])
       expect(events).toHaveLength(1)
       deliveries.length = 0
       source.items = [{ ...source.items[0], updatedAt: 11, price: 800 }]
       await Promise.all([engine.checkNow(id), engine.checkNow(second)])
-      expect(deliveries.sort()).toEqual(['desktop', 'g', 'p', 'phone'])
+      expect(deliveries.sort()).toEqual(['desktop', 'phone'])
       expect(events.map(event => event.price)).toEqual([1000, 800])
     } finally { engine.stop() }
   })

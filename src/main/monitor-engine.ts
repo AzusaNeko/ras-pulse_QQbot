@@ -12,7 +12,7 @@ import type { FavoriteSnapshot } from '../shared/types'
 import { FavoriteMonitor } from './favorite-monitor'
 import { isMercariShopsItem } from './mercari-item-url'
 import type { ObservedListing, PersistedState, StateStore } from './store'
-import { countSpeedSlots, speedTier, ULTRA_FAST_INTERVAL_MS as MIN_INTERVAL_MS } from '../shared/intervals'
+import { countSpeedSlots, speedTier, normalizeSpeedQuota, speedLimit, ULTRA_FAST_INTERVAL_MS as MIN_INTERVAL_MS } from '../shared/intervals'
 import type { KeywordResult } from '../shared/keyword-config'
 import { exportKeywords, prepareMerge, previewKeywords, stageKeywords } from './keyword-config'
 import { backupKeywords } from './keyword-files'
@@ -37,14 +37,9 @@ function clampInitialDisplayCount(value?: number): number {
   return Math.min(5, Math.max(1, Math.trunc(value ?? 2)))
 }
 
-function clampSpeedQuota(value: number): number {
-  return Number.isFinite(value) ? Math.max(0, Math.min(20, Math.trunc(value))) : 0
-}
-
 export interface EngineEvents {
   snapshot: [AppSnapshot]
   progress: [Subscription]
-  qqConfig: []
   newItem: [MercariItem]
   delivery: [MercariItem, ListingPlan]
   favoriteUpdate: [FavoriteUpdate]
@@ -135,6 +130,12 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     await this.store.save(this.state)
   }
 
+  // Keep legacy QQ accounts and bindings on disk, outside the active UI and delivery plan.
+  private activeSettings(): AppSettings {
+    return { ...this.state.settings, qqBots: [], qqBotEnabled: false, qqBotAppId: '', qqBotTargets: [],
+      qqCommandPanelIds: {}, qqCommandPanelAppId: '' }
+  }
+
   snapshot(): AppSnapshot {
     const recentItems = structuredClone(this.state.recentItems)
     return {
@@ -143,7 +144,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
       globalRecentItems: groupActivity(recentItems, MAX_GLOBAL_RECENT_ITEMS),
       ...this.favorites.snapshot(),
       logs: structuredClone(this.state.logs),
-      settings: structuredClone(this.state.settings),
+      settings: structuredClone(this.activeSettings()),
       initialSyncingSubscriptionIds: this.state.subscriptions.filter((subscription) => !this.state.baselineReadyBySubscription[subscription.id]).map((subscription) => subscription.id),
       startedAt: this.startedAt
     }
@@ -396,13 +397,13 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     while (this.configWrite) await this.configWrite
     const maxUltraFastSubscriptions = patch.maxUltraFastSubscriptions === undefined
       ? this.state.settings.maxUltraFastSubscriptions
-      : clampSpeedQuota(patch.maxUltraFastSubscriptions)
+      : normalizeSpeedQuota(patch.maxUltraFastSubscriptions)
     const maxFastSubscriptions = patch.maxFastSubscriptions === undefined
       ? this.state.settings.maxFastSubscriptions
-      : clampSpeedQuota(patch.maxFastSubscriptions)
+      : normalizeSpeedQuota(patch.maxFastSubscriptions)
     const { ultra: runningUltraFast, fast: runningFast } = countSpeedSlots(this.state.subscriptions)
-    if (runningUltraFast > maxUltraFastSubscriptions) throw new Error(`当前有 ${runningUltraFast} 个关键词使用 0.1 秒极速模式，请先调整任务后再降低配额。`)
-    if (runningFast > maxFastSubscriptions) throw new Error(`当前有 ${runningFast} 个关键词使用 0.5 秒快速模式，请先调整任务后再降低配额。`)
+    if (runningUltraFast > speedLimit(maxUltraFastSubscriptions)) throw new Error(`当前有 ${runningUltraFast} 个关键词使用 0.1 秒极速模式，请先调整任务后再降低配额。`)
+    if (runningFast > speedLimit(maxFastSubscriptions)) throw new Error(`当前有 ${runningFast} 个关键词使用 0.5 秒快速模式，请先调整任务后再降低配额。`)
     await this.commitSettings({ ...patch, maxUltraFastSubscriptions, maxFastSubscriptions })
     return this.snapshot()
   }
@@ -422,7 +423,6 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     this.configWrite = write.catch(() => undefined).finally(() => { this.configWrite = undefined })
     await write
     this.emitSnapshot()
-    if (patch.qqBots) this.emit('qqConfig')
   }
 
   async checkNow(id: string): Promise<void> {
@@ -603,7 +603,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
         this.state.recentItems = this.retainRecentItems(recent)
         accepted.add(item)
         if (item.discoveryType === 'offline' || item.discoveryType === 'baseline') return
-        const plan = planListing(this.state.listingDeliveries, item, this.state.settings, subscription.windowsNotificationsEnabled)
+        const plan = planListing(this.state.listingDeliveries, item, this.activeSettings(), subscription.windowsNotificationsEnabled)
         if (plan.announce) {
           this.recordLog('info', `${item.discoveryType === 'new' ? '发现上新' : '旧商品更新'}：${subscription.keyword} · ${item.name}${item.updateSummary ? '（' + item.updateSummary + '）' : ''}`)
           if (item.timing) item.timing.alertAt = Date.now()
@@ -838,8 +838,8 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     const ultraFast = tier === 'ultra'
     const used = countSpeedSlots(this.state.subscriptions, currentId)[tier]
     const limit = ultraFast ? this.state.settings.maxUltraFastSubscriptions : this.state.settings.maxFastSubscriptions
-    if (used >= limit) {
-      throw new Error(`${ultraFast ? '0.1 秒极速模式' : '0.5 秒快速模式'}配额已满（${limit} 个），请在“个性化设置”中提高配额或调整其他任务。`)
+    if (used >= speedLimit(limit)) {
+      throw new Error(`${ultraFast ? '0.1 秒极速模式' : '0.5 秒快速模式'}配额已满（${limit} 个），请在“偏好设置 → 常规与轮询”中调整任务数。`)
     }
   }
 

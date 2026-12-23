@@ -5,7 +5,6 @@ import {
   Activity,
   Bell,
   BellOff,
-  Bot,
   Heart,
   LayoutDashboard,
   Palette,
@@ -16,11 +15,11 @@ import {
   Signal,
   X
 } from 'lucide-react'
-import type { AppSnapshot, BarkConfig, LogEntry, QQBotConfig } from '../../shared/types'
+import type { AppSnapshot, BarkConfig, LogEntry } from '../../shared/types'
 import type { NetworkRoute } from '../../shared/network'
 import { MonitorWorkspace } from './MonitorWorkspace'
 import { Favorites } from './Catalog'
-import { Preferences, QQBotSettings } from './Preferences'
+import { Preferences } from './Preferences'
 import { EmptyState, Modal, ThemePicker } from './Controls'
 import { SoftwareUpdate } from './SoftwareUpdate'
 
@@ -28,7 +27,6 @@ const pages = {
   dashboard: { label: '监控面板', icon: LayoutDashboard },
   favorites: { label: '我的收藏', icon: Heart },
   logs: { label: '运行日志', icon: ScrollText },
-  qqbots: { label: 'QQ 机器人', icon: Bot },
   settings: { label: '偏好设置', icon: Settings }
 }
 
@@ -91,7 +89,6 @@ export function App(): JSX.Element {
   const [appVersion, setAppVersion] = useState('')
   const [page, setPage] = useState<keyof typeof pages>('dashboard')
   const [notice, setNotice] = useState('')
-  const [qqConfig, setQQConfig] = useState<QQBotConfig | null>(null)
   const [barkConfig, setBarkConfig] = useState<BarkConfig | null>(null)
   const [route, setRoute] = useState<NetworkRoute>()
   const [showThemes, setShowThemes] = useState(false)
@@ -108,13 +105,11 @@ export function App(): JSX.Element {
       .catch(() => undefined)
     void Promise.all([
       window.mercariPulse.getSnapshot(),
-      window.mercariPulse.getQQBotConfig(),
       window.mercariPulse.getBarkConfig(),
       window.mercariPulse.getAppVersion()
     ])
-      .then(([nextSnapshot, nextQQConfig, nextBarkConfig, nextVersion]) => {
+      .then(([nextSnapshot, nextBarkConfig, nextVersion]) => {
         setSnapshot(nextSnapshot)
-        setQQConfig(nextQQConfig)
         setBarkConfig(nextBarkConfig)
         setAppVersion(nextVersion)
       })
@@ -137,12 +132,6 @@ export function App(): JSX.Element {
       }
       if (event.snapshot) {
         setSnapshot(event.snapshot)
-      }
-      if (event.type === 'qq-config') {
-        void window.mercariPulse
-          .getQQBotConfig()
-          .then(setQQConfig)
-          .catch(() => undefined)
       }
       if (event.item) setNotice(`${event.item.discoveryType === 'updated' ? '旧商品更新' : '发现上新'}：${event.item.name}`)
     })
@@ -256,11 +245,6 @@ export function App(): JSX.Element {
         {page === 'dashboard' && <MonitorWorkspace snapshot={snapshot} action={action} setNotice={setNotice} />}
         {page === 'favorites' && <Favorites snapshot={snapshot} action={action} />}
         {page === 'logs' && <LogPanel logs={snapshot.logs} />}
-        {page === 'qqbots' && qqConfig && (
-          <div className="page qq-page">
-            <QQBotSettings config={qqConfig} onChange={setQQConfig} onNotice={setNotice} />
-          </div>
-        )}
         {page === 'settings' && (
           <Preferences
             snapshot={snapshot}

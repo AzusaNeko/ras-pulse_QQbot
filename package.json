@@ -1,6 +1,6 @@
 {
   "name": "mercari-pulse",
-  "version": "0.4.87-preview.3",
+  "version": "0.4.87-preview.4",
   "private": true,
   "description": "Low-latency Mercari keyword monitor desktop app",
   "main": "out/main/index.js",
@@ -46,12 +46,12 @@
     }
   },
   "dependencies": {
-    "@tencent-connect/qqbot-nodejs": "^1.0.4",
     "electron-updater": "6.8.11",
     "react": "^19.2.8",
     "react-dom": "^19.2.8"
   },
   "devDependencies": {
+    "@tencent-connect/qqbot-nodejs": "^1.0.4",
     "@types/node": "^26.2.0",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",

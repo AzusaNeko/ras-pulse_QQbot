@@ -104,9 +104,9 @@ function setupIpc(registerKeywordIpc) {
     return engine.checkFavorites(id)
   })
   ipcMain.handle('shell:open-external', (_, url) => { opened.push(url) })
-  for (const channel of ['network:route', 'qqbot:get-config', 'bark:get-config', 'app:get-version']) {
-    ipcMain.handle(channel, () => null)
-  }
+  ipcMain.handle('network:route', () => 'system')
+  ipcMain.handle('bark:get-config', () => null)
+  ipcMain.handle('app:get-version', () => require('../package.json').version)
   const send = data => win.webContents.send('monitor:event', data)
   engine.on('snapshot', snapshot => send({ type: 'snapshot', snapshot }))
   engine.on('favoriteProgress', favoriteSnapshot => send({ type: 'favorite-progress', favoriteSnapshot }))
@@ -128,6 +128,29 @@ async function themes(store) {
   console.log('Default light theme, switch to dark and save back to porcelain passed')
 }
 
+async function settings(store) {
+  assert.equal(await js('document.querySelector("nav").innerText.includes("QQ")'), false)
+  assert.deepEqual(await js('Object.keys(window.mercariPulse).filter(name => /qq/i.test(name))'), [])
+  await click('nav button', '偏好设置')
+  await click('.preferences-tabs button', '常规与轮询')
+  for (const [label, key] of [['极速模式任务数', 'maxUltraFastSubscriptions'], ['快速模式任务数', 'maxFastSubscriptions']]) {
+    const selector = 'select[aria-label="' + label + '"]'
+    for (const value of ['0', 'unlimited']) {
+      await js(`(() => {
+        const control = ${query(selector)}
+        control.value = "${value}"
+        control.dispatchEvent(new Event('change', { bubbles: true }))
+      })()`)
+      await until(() => String(engine.settings()[key]) === value, 'save quota ' + value)
+      assert.equal(String((await store.load()).settings[key]), value)
+    }
+  }
+  await capture('speed-quotas')
+  await click('nav button', '监控面板')
+  await capture('task-actions')
+  console.log('QQ navigation and bridge removed, independent disabled/unlimited quotas persisted')
+}
+
 async function keywords(store) {
   const task = keyword => ({
     keyword, excludeKeyword: '', intervalMs: 2000, initialDisplayCount: 5, enabled: false,
@@ -147,7 +170,8 @@ async function keywords(store) {
   }
 
   assert.equal(engine.snapshot().subscriptions.length, 0)
-  await click('button[title="统一管理"]')
+  await click('.task-buttons button', '导入 / 导出')
+  await capture('keyword-transfer')
   await preview(file)
   assert.equal(engine.snapshot().subscriptions.length, 0)
   await merge('新增 3 · 更新 0 · 跳过 0')
@@ -155,6 +179,8 @@ async function keywords(store) {
   await click('.keyword-buttons button', '导出 JSON')
   await until(() => has('.keyword-transfer [role=status]', '已导出 3 项'), 'export')
   assert.deepEqual(read(exported), file)
+  await click('dialog[aria-label="导入 / 导出"] [aria-label="关闭"]')
+  await click('button[title="统一管理"]')
   const previous = fs.readdirSync(backups)
   assert.equal(previous.length, 1)
   assert.deepEqual(read(join(backups, previous[0])).tasks, [])
@@ -324,6 +350,7 @@ async function run() {
   }
   const store = new JsonStore(join(profile, 'state.json'))
   const state = await store.load()
+  state.settings.qqBots = [{ id: 'preserved', appId: 'test', enabled: true, targets: [], commandPanelIds: {} }]
   engine = new MonitorEngine({
     search: async () => [],
     getItem: item => new Promise((resolve, reject) => requests.push({ item, resolve, reject }))
@@ -343,9 +370,12 @@ async function run() {
   await win.loadFile(join(root, 'out/renderer/index.html'))
   await until(() => js('!!document.querySelector(\'button[title="统一管理"]\')'), 'dashboard')
   await themes(store)
+  await settings(store)
   await keywords(store)
   await sharedListings(state)
   await favorites(state)
+  assert.equal((await store.load()).settings.qqBots[0].id, 'preserved')
+  assert.deepEqual(engine.snapshot().settings.qqBots, [])
   assert.deepEqual(blocked, [])
   console.log('Offline preview smoke passed')
 }

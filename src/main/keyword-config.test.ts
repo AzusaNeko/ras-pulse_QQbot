@@ -293,6 +293,24 @@ describe('预览与合并', () => {
     }
   })
 
+  it('uses each unlimited tier when merging more than 20 tasks, retaining numeric zero after reload', async () => {
+    await start()
+    const rows = Array.from({ length: 45 }, (_, i) => ({ ...base, keyword: 'item' + i, intervalMs: i < 22 ? 100 : 500 }))
+    await engine.updatePreferences({ maxFastSubscriptions: 0, maxUltraFastSubscriptions: 'unlimited' })
+    const first = await preview(file(...rows))
+    expect(planKeywords(first, new Set()).paused.size).toBe(23)
+    const saved = await store.load()
+    expect(saved.settings).toMatchObject({ maxFastSubscriptions: 0, maxUltraFastSubscriptions: 'unlimited' })
+    await engine.updatePreferences({ maxFastSubscriptions: 'unlimited' })
+    await expect(engine.mergeKeywordConfig(first.token, [])).rejects.toThrow('过期')
+    const next = await preview(file(...rows))
+    expect(planKeywords(next, new Set()).paused.size).toBe(0)
+    expect(await engine.mergeKeywordConfig(next.token, [])).toMatchObject({ added: 45, paused: [] })
+    const state = await store.load()
+    expect(state.subscriptions.every(row => row.enabled)).toBe(true)
+    expect(state.settings.maxFastSubscriptions).toBe('unlimited')
+  })
+
   it('does not publish changes when backup or atomic save fails', async () => {
     await start([task('Camera')])
     const before = engine.snapshot()

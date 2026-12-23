@@ -118,7 +118,7 @@ async function run() {
   }))
   ipcMain.handle('app:get-version', () => current)
   ipcMain.handle('network:route', () => 'system')
-  for (const name of ['qqbot:get-config', 'bark:get-config']) ipcMain.handle(name, () => null)
+  for (const name of ['bark:get-config']) ipcMain.handle(name, () => null)
   const compact = process.argv.includes('--compact')
   const options = { show: false, width: compact ? 940 : 1180, height: compact ? 640 : 780, useContentSize: true, webPreferences: {
     preload: join(asar, 'out/preload/index.cjs'), sandbox: true, offscreen: true, backgroundThrottling: false
