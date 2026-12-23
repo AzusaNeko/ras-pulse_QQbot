@@ -81,7 +81,7 @@ async function run() {
     opened.length = 0
     await click('button[title="收藏并监控状态"]', 0)
     await click('button[title="删除商品动态"]', 1)
-    assert.deepEqual(actions, [['favorite', items[0].id], ['dismiss', 'test', items[1].id]])
+    assert.deepEqual(actions, [['favorite', items[0].id], ['dismiss', null, items[1].id]])
     assert.deepEqual(opened, [])
   }
   console.log('Catalog click checks passed')

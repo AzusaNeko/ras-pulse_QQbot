@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -11,6 +11,20 @@ afterEach(async () => {
 })
 
 describe('JsonStore', () => {
+  it('upgrades old files and retains valid per-recipient versions across disk saves', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mercari-pulse-store-'))
+    temporaryDirectories.push(directory)
+    const path = join(directory, 'state.json')
+    const store = new JsonStore(path)
+    await writeFile(path, '{}')
+    expect((await store.load()).listingDeliveries).toEqual({})
+    await writeFile(path, JSON.stringify({ listingDeliveries: {
+      'item:m1': { activity: 0, desktop: 10, 'bark:phone': 11, broken: null }, 'item:m2': 'bad'
+    } }))
+    await store.save(await store.load())
+    expect((await store.load()).listingDeliveries).toEqual({ 'item:m1': { activity: 0, desktop: 10, 'bark:phone': 11 } })
+  })
+
   it('为旧状态补齐默认关闭的 Bark 配置', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'mercari-pulse-store-'))
     temporaryDirectories.push(directory)

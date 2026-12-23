@@ -1,3 +1,4 @@
+import type { DeliveryHistory } from './listing-delivery'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { defaultNetwork, validateNetwork } from '../shared/network'
@@ -5,6 +6,7 @@ import type { AppSettings, BarkDevice, BarkSettings, FavoriteItem, LogEntry, Mer
 import { buildMercariItemUrl, isMercariShopsItem, MERCARI_SHOPS_ITEM_TYPE } from './mercari-item-url'
 
 export interface PersistedState {
+  listingDeliveries: DeliveryHistory
   subscriptions: Subscription[]
   recentItems: MercariItem[]
   favorites: FavoriteItem[]
@@ -33,6 +35,7 @@ export interface StateStore {
 }
 
 export const defaultState: PersistedState = {
+  listingDeliveries: {},
   subscriptions: [],
   recentItems: [],
   favorites: [],
@@ -173,6 +176,16 @@ function isStoredItem(item: MercariItem | FavoriteItem): boolean {
     typeof item.status === 'string' && typeof item.thumbnail === 'string' && Number.isFinite(item.price)
 }
 
+function normalizeDeliveries(value: unknown): DeliveryHistory {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const history: DeliveryHistory = {}
+  for (const [key, sent] of Object.entries(value)) {
+    if (!key.startsWith('item:') || !sent || typeof sent !== 'object' || Array.isArray(sent)) continue
+    history[key] = Object.fromEntries(Object.entries(sent).filter((entry): entry is [string, number] => Number.isFinite(entry[1])))
+  }
+  return history
+}
+
 function normalizeObservedUpdates(value: unknown): PersistedState['observedUpdatesBySubscription'] {
   if (!value || typeof value !== 'object') return {}
   return Object.fromEntries(Object.entries(value).flatMap(([subscriptionId, entries]) => {
@@ -273,6 +286,7 @@ export class JsonStore implements StateStore {
         recentItems: recentItems.map((item) => ({ ...normalizeStoredItem(item), isAuction: typeof item.isAuction === 'boolean' ? item.isAuction : undefined })),
         favorites: favorites.map((item) => ({ ...normalizeStoredItem(item), isAuction: typeof item.isAuction === 'boolean' ? item.isAuction : undefined })),
         logs,
+        listingDeliveries: normalizeDeliveries(parsed.listingDeliveries),
         seenBySubscription: parsed.seenBySubscription ?? {},
         baselineReadyBySubscription: parsed.baselineReadyBySubscription ?? {},
         pendingBaselineImages: parsed.pendingBaselineImages ?? {},

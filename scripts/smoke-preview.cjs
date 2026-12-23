@@ -96,6 +96,7 @@ function setupIpc(registerKeywordIpc) {
   }
   registerKeywordIpc(engine, () => win)
   ipcMain.handle('monitor:snapshot', () => engine.snapshot())
+  ipcMain.handle('monitor:dismiss-item', (_, task, id) => engine.dismissRecentItem(task, id))
   ipcMain.handle('favorites:check', (_, id) => {
     checks.push(id)
     return engine.checkFavorites(id)
@@ -144,9 +145,14 @@ async function keywords(store) {
   const changed = [{ ...seed[0], minPrice: 1200, excludeKeyword: '故障' }, { ...seed[1], maxPrice: 5000 }]
   await preview({ ...file, tasks: [...changed, seed[2], { keyword: '无效示例' }, ...extra] })
   assert.equal(await js('document.querySelectorAll(".keyword-row").length'), 40)
-  const list = await point('.keyword-list')
-  win.webContents.sendInputEvent({ type: 'mouseWheel', ...list, deltaX: 0, deltaY: -480, canScroll: true })
-  await until(() => js('document.querySelector(".keyword-list").scrollTop > 0'), 'wheel scroll')
+  // The offscreen compositor may still be showing the previous dialog when
+  // the new list first enters the DOM. Retry real input until it scrolls.
+  await until(async () => {
+    const list = await point('.keyword-list')
+    win.webContents.sendInputEvent({ type: 'mouseWheel', ...list, deltaX: 0, deltaY: -480, canScroll: true })
+    await delay(150)
+    return js('document.querySelector(".keyword-list").scrollTop > 0')
+  }, 'wheel scroll')
   await click('.keyword-tools button', '下一页')
   await until(() => has('.keyword-list', '测试配件 42'), 'page 2')
   await click('.keyword-tabs button', '冲突 2')
@@ -176,6 +182,47 @@ async function keywords(store) {
   assert.equal(saved[1].maxPrice, undefined)
   await click('dialog[aria-label="统一管理"] [aria-label="关闭"]')
   console.log('Keyword import, export, scroll, choices, merge and backups passed')
+}
+
+async function sharedListings(state) {
+  const tasks = state.subscriptions.slice(0, 2)
+  const ids = ['m80000000001', 'm80000000002']
+  const thumbnail = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='
+  state.recentItems = ids.flatMap((id, index) => tasks.map(task => ({
+    id, name: '胶片相机与手动镜头套装 ' + (index + 1), price: 5000 + index * 100, status: 'ON_SALE',
+    detectedAt: Date.now(), keyword: task.keyword, subscriptionId: task.id,
+    url: 'https://jp.mercari.com/item/' + id, thumbnail, discoveryType: 'new'
+  })))
+  win.webContents.send('monitor:event', { type: 'snapshot', snapshot: engine.snapshot() })
+  const cards = () => js('document.querySelectorAll(".product").length')
+  const labels = () => js('[...document.querySelectorAll(".product .match-labels")].map(row => [...row.children].map(tag => tag.innerText))')
+  const dismiss = '.product .dismiss'
+  await until(async () => (await cards()) === 2, 'merged cards')
+  const names = tasks.map(task => task.keyword)
+  assert.deepEqual(await labels(), [names, names])
+  await capture('dedup-grid')
+  await js('void (window.confirm = message => { window.promptText = message; return false })')
+  await click(dismiss)
+  assert.match(await js('window.promptText'), /所有关键词/)
+  assert.equal(state.recentItems.length, 4)
+  await js('void (window.confirm = message => { window.promptText = message; return true })')
+  await click('.task-pick')
+  await until(() => has('.catalog-bar h2', names[0]), 'keyword filter')
+  await click(dismiss)
+  await until(async () => (await cards()) === 1, 'remove only one keyword')
+  assert.ok((await js('window.promptText')).includes(names[0]))
+  assert.deepEqual(state.recentItems.filter(row => row.id === ids[0]).map(row => row.keyword), [names[1]])
+  await click('.all-tasks')
+  await click('button[title="列表视图"]')
+  assert.equal(await cards(), 2)
+  assert.deepEqual(await labels(), [names])
+  await capture('dedup-list')
+  await click('.product:nth-child(2) .dismiss')
+  await until(async () => (await cards()) === 1, 'remove across both keywords')
+  assert.match(await js('window.promptText'), /所有关键词/)
+  assert.deepEqual(state.recentItems.map(row => row.id), [ids[0]])
+  assert.deepEqual(opened, [])
+  console.log('Cross-keyword cards, labels, cancellation, filtered and global deletion passed')
 }
 
 async function favorites(state) {
@@ -278,6 +325,7 @@ async function run() {
   await win.loadFile(join(root, 'out/renderer/index.html'))
   await until(() => js('!!document.querySelector(\'button[title="统一管理"]\')'), 'dashboard')
   await keywords(store)
+  await sharedListings(state)
   await favorites(state)
   assert.deepEqual(blocked, [])
   console.log('Offline preview smoke passed')

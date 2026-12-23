@@ -747,6 +747,7 @@ export function MonitorWorkspace({
       </aside>
       <Catalog
         items={filteredItems}
+        allTasks={itemFilter === 'all'}
         title={selected?.keyword || '商品动态'}
         favorites={snapshot.favorites}
         action={action}

@@ -741,8 +741,10 @@ it('overlaps image and detail requests, sharing only in-flight work between subs
     await checks
     engine.stop()
   }
-  expect(events.map(entry => entry.keyword).sort()).toEqual(['camera', '相机'])
-  expect(new Set(events.map(entry => entry.subscriptionId))).toEqual(new Set([id, second]))
+  expect(events).toHaveLength(1)
+  const matches = engine.snapshot().recentItems.filter(entry => entry.id === 'same')
+  expect(matches.map(entry => entry.keyword).sort()).toEqual(['camera', '相机'])
+  expect(new Set(matches.map(entry => entry.subscriptionId))).toEqual(new Set([id, second]))
 })
 
 it('validates the final thumbnail when the detail has a different image', async () => {
@@ -1030,4 +1032,115 @@ it('commits a QQ subscription and its task together, and repairs an orphan on re
     expect(store.state.subscriptions.filter(row => row.keyword === keyword.keyword)).toHaveLength(1)
     expect(store.state.settings.qqBots[0].targets[0].keywords).toEqual([keyword])
   } finally { engine.stop() }
+})
+
+describe('cross-keyword activity', () => {
+  async function pair() {
+    const fixture = await watching()
+    const { engine, source } = fixture
+    const second = (await engine.add({ keyword: 'B', intervalMs: 10_000, searchMode: 'web' })).subscriptions[0].id
+    await engine.checkNow(second)
+    source.items = [{ ...item('shared'), updatedAt: 10, name: 'AB' }]
+    return { ...fixture, second }
+  }
+
+  it('merges baseline and live cards, announces immediately and keeps both filters', async () => {
+    const { engine, id, second, events } = await pair()
+    try {
+      expect(engine.snapshot().globalRecentItems).toHaveLength(1)
+      await engine.checkNow(id)
+      expect(events).toHaveLength(1)
+      await engine.checkNow(second)
+      expect(events).toHaveLength(1)
+      const s = engine.snapshot()
+      expect(s.globalRecentItems).toHaveLength(2)
+      expect(s.globalRecentItems[0].matchedKeywords?.sort()).toEqual(['B', '相机'])
+      expect(s.recentItems.filter(x => x.id === 'shared')).toHaveLength(2)
+      await engine.dismissRecentItem(id, 'shared')
+      expect(engine.snapshot().globalRecentItems[0].matchedKeywords).toEqual(['B'])
+      await engine.dismissRecentItem(null, 'original')
+      expect(engine.snapshot().recentItems.map(x => x.id)).toEqual(['shared'])
+    } finally { engine.stop() }
+  })
+
+  it('does not suppress different IDs, later edits or a genuine price restoration', async () => {
+    const { engine, source, id, second, events } = await pair()
+    try {
+      source.items.push({ ...source.items[0], id: 'other' })
+      await Promise.all([engine.checkNow(id), engine.checkNow(second)])
+      expect(events.map(x => x.id).sort()).toEqual(['other', 'shared'])
+      for (const [updatedAt, price] of [[11, 900], [12, 1000]]) {
+        source.items = [{ ...source.items[0], updatedAt, price }]
+        await Promise.all([engine.checkNow(second), engine.checkNow(id)])
+      }
+      expect(events.filter(x => x.discoveryType === 'updated').map(x => x.price)).toEqual([900, 1000])
+    } finally { engine.stop() }
+  })
+
+  it('delivers once per destination, allowing a later keyword to reach its own recipients', async () => {
+    const { engine, id, second, source, events } = await pair()
+    try {
+      await engine.update(id, { windowsNotificationsEnabled: false })
+      await engine.updateSettings({
+        bark: { ...engine.settings().bark, enabled: true, devices: [{ id: 'phone', enabled: true, name: 'phone' }] },
+        qqBots: [{ id: 'bot', appId: '1', commandPanelIds: {}, enabled: true, targets: [
+          { id: 'g', botId: 'bot', type: 'group', targetId: 'g', enabled: true, label: 'group',
+            keywords: ['相机', 'B'].map(keyword => ({ keyword, excludeKeywords: [] })) },
+          { id: 'p', botId: 'bot', type: 'c2c', targetId: 'p', enabled: true, label: 'private',
+            keywords: [{ keyword: 'B', excludeKeywords: [] }] }
+        ] }]
+      })
+      const deliveries: string[] = []
+      engine.on('delivery', (_, plan) => {
+        if (plan.desktop) deliveries.push('desktop')
+        for (const device of plan.devices) deliveries.push(device.id)
+        for (const bot of plan.bots) deliveries.push(...bot.targets.map(target => target.targetId))
+      })
+      await engine.checkNow(id)
+      expect(deliveries).toEqual(['phone', 'g'])
+      await engine.dismissRecentItem(null, 'shared')
+      await engine.checkNow(second)
+      expect(deliveries).toEqual(['phone', 'g', 'desktop', 'p'])
+      expect(events).toHaveLength(1)
+      deliveries.length = 0
+      source.items = [{ ...source.items[0], updatedAt: 11, price: 800 }]
+      await Promise.all([engine.checkNow(id), engine.checkNow(second)])
+      expect(deliveries.sort()).toEqual(['desktop', 'g', 'p', 'phone'])
+      expect(events.map(event => event.price)).toEqual([1000, 800])
+    } finally { engine.stop() }
+  })
+
+  it('keeps reservations until the last task that saw the item is removed, independent of favorites', async () => {
+    const { engine, id, second, store, source } = await pair()
+    try {
+      await Promise.all([engine.checkNow(id), engine.checkNow(second)])
+      await engine.addFavorite(source.items[0], true)
+      await engine.dismissRecentItem(null, 'shared')
+      await engine.remove(id)
+      expect(store.state.listingDeliveries['item:shared']).toMatchObject({ activity: 10, desktop: 10 })
+      expect(store.state.seenBySubscription[second]).toContain('shared')
+      await engine.remove(second)
+      expect(store.state.listingDeliveries).toEqual({})
+      expect(store.state.favorites.map(row => row.id)).toEqual(['shared'])
+    } finally { engine.stop() }
+  })
+
+  it('preserves the first delivery across restart when the other keyword catches up later', async () => {
+    const { engine, source, store, id, second } = await pair()
+    await engine.checkNow(id)
+    engine.stop()
+    const resumed = new MonitorEngine(source, store)
+    await resumed.start()
+    try {
+      const notify = vi.fn()
+      resumed.on('newItem', notify)
+      const late = source.items
+      source.items = [item('original')]
+      await resumed.checkNow(second)
+      source.items = late
+      await resumed.checkNow(second)
+      expect(notify).not.toHaveBeenCalled()
+      expect(resumed.snapshot().globalRecentItems[0].matchedKeywords).toHaveLength(2)
+    } finally { resumed.stop() }
+  })
 })

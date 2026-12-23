@@ -207,6 +207,7 @@ describe('预览与合并', () => {
       state.baselineReadyBySubscription = { [id]: true, 'local-Other': true }
       state.pendingBaselineImages[id] = ['m1']
       state.seenBySubscription[id] = ['m0']
+      state.listingDeliveries['item:m0'] = { activity: 1, desktop: 1 }
       state.observedUpdatesBySubscription[id] = { m0: { ...item, updatedAt: 1 } }
     })
     const before = await store.load()
@@ -219,6 +220,7 @@ describe('预览与合并', () => {
     expect(state.settings.qqBots).toEqual(before.settings.qqBots)
     expect(state.recentItems).toEqual(before.recentItems)
     expect(state.seenBySubscription).toEqual(before.seenBySubscription)
+    expect(state.listingDeliveries).toEqual({ 'item:m0': { activity: 1, desktop: 1 } })
     expect(state.observedUpdatesBySubscription).toEqual(before.observedUpdatesBySubscription)
     expect(state.baselineReadyBySubscription).toEqual({ [id]: false, 'local-Other': true })
     expect(state.pendingBaselineImages).toEqual({})

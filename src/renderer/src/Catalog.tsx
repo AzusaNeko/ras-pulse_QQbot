@@ -24,6 +24,7 @@ const filters = { all: '全部', auction: '拍卖', direct: '直售', ...stocks 
 
 function ItemCard({
   item,
+  allTasks,
   favorite,
   now,
   checking,
@@ -32,6 +33,7 @@ function ItemCard({
   action
 }: {
   item: MercariItem | FavoriteItem
+  allTasks: boolean
   favorite: boolean
   now: number
   checking: boolean
@@ -41,6 +43,7 @@ function ItemCard({
 }): JSX.Element | null {
   const [broken, setBroken] = useState(false)
   const listing = 'subscriptionId' in item ? item : undefined
+  const keywords = listing?.matchedKeywords
   const saved = 'addedAt' in item ? item : undefined
   if (listing && (broken || !item.thumbnail)) return null
   const stock = saved ? favoriteStatus(saved, now) : undefined
@@ -82,7 +85,13 @@ function ItemCard({
         </span>
         <span className="product-copy">
           <span className="product-meta">
-            <span title={listing?.keyword}>{listing?.keyword ?? sale}</span>
+            {keywords && keywords.length > 1 ? (
+              <span className="match-labels" title={keywords.join('、')}>
+                {keywords.map(keyword => <span key={keyword}>{keyword}</span>)}
+              </span>
+            ) : (
+              <span title={listing?.keyword}>{listing?.keyword ?? sale}</span>
+            )}
             <time title={time ? time.search + '\n' + time.original : '最近成功检查：' + (lastSuccess ? new Date(lastSuccess).toLocaleString('zh-CN') : '暂无记录')}>
               {saved && !saved.lastCheckedAt ? '收藏于 ' + timeAgo(saved.addedAt) : timeAgo(listing?.detectedAt ?? saved?.lastCheckedAt)}
             </time>
@@ -146,8 +155,9 @@ function ItemCard({
           className="dismiss"
           title="删除商品动态"
           onClick={() => {
-            if (confirm('确认从商品动态中删除“' + listing.name + '”吗？'))
-              void action(window.mercariPulse.dismissRecentItem(listing.subscriptionId, listing.id))
+            const scope = allTasks ? '所有关键词' : '关键词“' + listing.keyword + '”'
+            if (confirm('确认从' + scope + '的动态中删除“' + listing.name + '”吗？'))
+              void action(window.mercariPulse.dismissRecentItem(allTasks ? null : listing.subscriptionId, listing.id))
           }}
         >
           <Trash2 />
@@ -159,6 +169,7 @@ function ItemCard({
 
 export function Catalog({
   items,
+  allTasks = false,
   favorites,
   action,
   title,
@@ -169,6 +180,7 @@ export function Catalog({
   hasTasks
 }: {
   items: MercariItem[] | FavoriteItem[]
+  allTasks?: boolean
   favorites: FavoriteItem[]
   title: string
   action: Action
@@ -247,8 +259,9 @@ export function Catalog({
         <div className={'products ' + view}>
           {visible.map((item) => (
             <ItemCard
-              key={JSON.stringify(['subscriptionId' in item ? item.subscriptionId : '', item.id, item.thumbnail])}
+              key={JSON.stringify([!allTasks && 'subscriptionId' in item ? item.subscriptionId : '', item.id, item.thumbnail])}
               item={item}
+              allTasks={allTasks}
               favorite={ids.has(item.id)}
               now={now}
               checking={checking.has(item.id)}

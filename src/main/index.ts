@@ -309,7 +309,7 @@ function registerIpc(): void {
     }
     return engine.snapshot()
   })
-  ipcMain.handle('monitor:dismiss-item', (_event, subscriptionId: string, itemId: string) => engine.dismissRecentItem(subscriptionId, itemId))
+  ipcMain.handle('monitor:dismiss-item', (_event, subscriptionId: string | null, itemId: string) => engine.dismissRecentItem(subscriptionId, itemId))
   ipcMain.handle('favorites:add', (_event, item: MercariItem) => engine.addFavorite(item))
   ipcMain.handle('favorites:check', (_event, itemId?: string) => engine.checkFavorites(itemId))
   ipcMain.handle('favorites:add-by-reference', async (_event, value: string) => {
@@ -573,18 +573,20 @@ app.whenReady().then(async () => {
     progress.clear()
     broadcast({ type: 'snapshot', snapshot })
   })
-  engine.on('newItem', (item) => {
-    broadcast({ type: 'new-item', item })
+  engine.on('newItem', item => broadcast({ type: 'new-item', item }))
+  engine.on('delivery', (item, plan) => {
     const settings = engine.settings()
-    if (settings.notificationsEnabled && engine.windowsNotificationsEnabled(item.subscriptionId)) {
-      void showProductNotification(item, settings)
+    if (plan.desktop) void showProductNotification(item, settings)
+    if (plan.devices.length) {
+      void barkNotifier.sendItem(item, { ...settings.bark, devices: plan.devices }).catch(() => {
+        void engine.recordDiagnostic('warn', 'Bark 手机推送发生未预期错误，已停止本次发送。')
+      })
     }
-    void barkNotifier.sendItem(item, settings.bark).catch(() => {
-      void engine.recordDiagnostic('warn', 'Bark 手机推送发生未预期错误，已停止本次发送。')
-    })
-    void Promise.allSettled(settings.qqBots.filter((bot) => bot.enabled).map((bot) => getQQNotifier(bot.id).sendItem(item, bot))).then((results) => {
-      for (const result of results) if (result.status === 'rejected') console.error(`QQ 推送失败：${result.reason instanceof Error ? result.reason.message : String(result.reason)}`)
-    })
+    for (const bot of plan.bots) {
+      void getQQNotifier(bot.id).sendItem(item, bot).catch(error => {
+        console.error('QQ 推送失败：' + (error instanceof Error ? error.message : String(error)))
+      })
+    }
   })
   engine.on('favoriteProgress', favoriteSnapshot => broadcast({ type: 'favorite-progress', favoriteSnapshot }))
   engine.on('favoriteUpdate', (favoriteUpdate) => {

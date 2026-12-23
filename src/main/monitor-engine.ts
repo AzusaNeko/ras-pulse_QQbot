@@ -1,3 +1,4 @@
+import { groupActivity, planListing, type ListingPlan } from './listing-delivery'
 import { validateMode, titleMatches, modeNames } from '../shared/search-mode'
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
@@ -45,6 +46,7 @@ export interface EngineEvents {
   progress: [Subscription]
   qqConfig: []
   newItem: [MercariItem]
+  delivery: [MercariItem, ListingPlan]
   favoriteUpdate: [FavoriteUpdate]
   favoriteProgress: [FavoriteSnapshot]
 }
@@ -79,6 +81,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   async start(beforePolling?: (settings: AppSettings) => Promise<void>): Promise<void> {
     this.stopped = false
     this.state = await this.store.load()
+    this.pruneListingDeliveries()
     if (beforePolling) await beforePolling(this.settings())
     const retained = this.retainRecentItems(this.state.recentItems)
     if (retained.length !== this.state.recentItems.length) {
@@ -123,10 +126,6 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     this.favorites?.stop()
   }
 
-  windowsNotificationsEnabled(id: string): boolean {
-    return this.state.subscriptions.find(task => task.id === id)?.windowsNotificationsEnabled === true
-  }
-
   settings(): AppSettings {
     return structuredClone(this.state.settings)
   }
@@ -136,7 +135,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     return {
       subscriptions: structuredClone(this.state.subscriptions),
       recentItems,
-      globalRecentItems: recentItems.slice(0, MAX_GLOBAL_RECENT_ITEMS),
+      globalRecentItems: groupActivity(recentItems, MAX_GLOBAL_RECENT_ITEMS),
       ...this.favorites.snapshot(),
       logs: structuredClone(this.state.logs),
       settings: structuredClone(this.state.settings),
@@ -310,6 +309,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
       this.state.recentItems = this.state.recentItems.filter((item) => item.subscriptionId !== id)
     }
     delete this.state.seenBySubscription[id]
+    this.pruneListingDeliveries()
     delete this.state.baselineReadyBySubscription[id]
     delete this.state.pendingBaselineImages[id]
     delete this.state.observedUpdatesBySubscription[id]
@@ -324,9 +324,9 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     return this.snapshot()
   }
 
-  async dismissRecentItem(subscriptionId: string, itemId: string): Promise<AppSnapshot> {
+  async dismissRecentItem(subscriptionId: string | null, itemId: string): Promise<AppSnapshot> {
     this.state.recentItems = this.state.recentItems.filter(
-      (item) => !(item.subscriptionId === subscriptionId && item.id === itemId)
+      (item) => item.id !== itemId || (subscriptionId !== null && item.subscriptionId !== subscriptionId)
     )
     await this.persistAndEmit()
     return this.snapshot()
@@ -496,9 +496,9 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     const started = Date.now()
     subscription.lastCheckedAt = started
     const recovering = subscription.consecutiveErrors > 0 || subscription.cooldownUntil != null
+    const prior = this.state.seenBySubscription[id]
     let dirty = true
     try {
-      const prior = this.state.seenBySubscription[id]
       // Preserve Mercari's returned “newest” ranking. Its `created` field can
       // reflect the original listing time rather than the web-search position.
       const page = await this.source.search(subscription, { includeSold: !prior })
@@ -598,9 +598,13 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
         this.state.recentItems = this.retainRecentItems(recent)
         accepted.add(item)
         if (item.discoveryType === 'offline' || item.discoveryType === 'baseline') return
-        this.recordLog('info', `${item.discoveryType === 'new' ? '发现上新' : '旧商品更新'}：${subscription.keyword} · ${item.name}${item.updateSummary ? '（' + item.updateSummary + '）' : ''}`)
-        if (item.timing) item.timing.alertAt = Date.now()
-        this.emit('newItem', item)
+        const plan = planListing(this.state.listingDeliveries, item, this.state.settings, subscription.windowsNotificationsEnabled)
+        if (plan.announce) {
+          this.recordLog('info', `${item.discoveryType === 'new' ? '发现上新' : '旧商品更新'}：${subscription.keyword} · ${item.name}${item.updateSummary ? '（' + item.updateSummary + '）' : ''}`)
+          if (item.timing) item.timing.alertAt = Date.now()
+          this.emit('newItem', item)
+        }
+        if (plan.desktop || plan.devices.length || plan.bots.length) this.emit('delivery', item, plan)
         // Surface the card during long batches without cloning the whole feed per listing.
         if (!this.stopped) this.feedTimer ??= setTimeout(() => this.emitSnapshot(), 40)
       })
@@ -643,6 +647,9 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
       }
       try {
         if ((manual || !this.stopped) && this.state.subscriptions.includes(subscription)) {
+          // Only a full, replaced history can evict IDs during a poll.
+          const current = this.state.seenBySubscription[id]
+          if (prior && prior !== current && current?.length === MAX_SEEN_IDS) this.pruneListingDeliveries()
           if (dirty || this.savePending) await this.persistAndEmit()
           else this.emit('progress', { ...subscription })
         }
@@ -829,6 +836,18 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     if (used >= limit) {
       throw new Error(`${ultraFast ? '0.1 秒极速模式' : '0.5 秒快速模式'}配额已满（${limit} 个），请在“个性化设置”中提高配额或调整其他任务。`)
     }
+  }
+
+  // Removing a task can release even a single reservation. Dismissing a card
+  // never clears its seen ID, and other tasks may still need the reservation.
+  private pruneListingDeliveries(): void {
+    const history = this.state.listingDeliveries
+    const obsolete = new Set(Object.keys(history))
+    for (const seen of Object.values(this.state.seenBySubscription)) {
+      if (!obsolete.size) return
+      for (const id of seen) obsolete.delete('item:' + id)
+    }
+    for (const key of obsolete) delete history[key]
   }
 
   private async persistAndEmit(): Promise<void> {
