@@ -129,6 +129,12 @@ export interface BarkTestResult {
 
 export type SpeedQuota = number | 'unlimited'
 
+export const maxVisibleTasks = 10
+
+export function isVisibleTaskCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= maxVisibleTasks
+}
+
 export interface AppSettings {
   priceDisplay: import('./exchange-rate').PriceDisplay
   network: NetworkSettings
@@ -145,7 +151,8 @@ export interface AppSettings {
   maxUltraFastSubscriptions: SpeedQuota
   /** Maximum enabled keyword tasks allowed to poll every 500 ms. */
   maxFastSubscriptions: SpeedQuota
-  /** Number of expanded monitoring tasks visible before their list scrolls. */
+  subscriptionHeightMode: 'auto' | 'fixed'
+  /** Remember the custom limit in collapsed rows even while auto sizing is active. */
   subscriptionVisibleCount: number
   theme: AppTheme
   qqBotEnabled: boolean
@@ -163,7 +170,7 @@ export interface AppSettings {
 export const preferenceKeys = [
   'notificationsEnabled', 'soundEnabled', 'notificationIncludeImage', 'notificationIncludeName',
   'notificationIncludePrice', 'launchAtStartup', 'launchMinimized', 'defaultIntervalMs',
-  'maxUltraFastSubscriptions', 'maxFastSubscriptions', 'subscriptionVisibleCount', 'theme', 'priceDisplay'
+  'maxUltraFastSubscriptions', 'maxFastSubscriptions', 'subscriptionHeightMode', 'subscriptionVisibleCount', 'theme', 'priceDisplay'
 ] as const satisfies readonly (keyof AppSettings)[]
 
 export type PreferencePatch = Partial<Pick<AppSettings, typeof preferenceKeys[number]>>

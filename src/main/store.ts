@@ -6,6 +6,7 @@ import { defaultNetwork, validateNetwork } from '../shared/network'
 import { normalizeSpeedQuota } from '../shared/intervals'
 import { defaultTheme, resolveTheme } from '../shared/themes'
 import { defaultPriceDisplay, isPriceDisplay } from '../shared/exchange-rate'
+import { isVisibleTaskCount } from '../shared/types'
 import type { AppSettings, BarkDevice, BarkSettings, FavoriteItem, LogEntry, MercariItem, QQBotKeyword, Subscription } from '../shared/types'
 import { buildMercariItemUrl, isMercariShopsItem, MERCARI_SHOPS_ITEM_TYPE } from './mercari-item-url'
 
@@ -57,6 +58,7 @@ export const defaultState: PersistedState = {
     defaultIntervalMs: 1_000,
     maxUltraFastSubscriptions: 1,
     maxFastSubscriptions: 1,
+    subscriptionHeightMode: 'auto',
     subscriptionVisibleCount: 5,
     theme: defaultTheme,
     priceDisplay: defaultPriceDisplay,
@@ -78,6 +80,17 @@ export const defaultState: PersistedState = {
   baselineReadyBySubscription: {},
   pendingBaselineImages: {},
   observedUpdatesBySubscription: {}
+}
+
+function taskHeight(settings?: Partial<AppSettings>): Pick<AppSettings, 'subscriptionHeightMode' | 'subscriptionVisibleCount'> {
+  const count = settings?.subscriptionVisibleCount
+  const mode = settings?.subscriptionHeightMode
+  // Older saves cannot distinguish a manual five from the old default.
+  const legacyLimit = mode === undefined && isVisibleTaskCount(count) && count !== 5
+  return {
+    subscriptionHeightMode: mode === 'fixed' || legacyLimit ? 'fixed' : 'auto',
+    subscriptionVisibleCount: isVisibleTaskCount(count) ? count : defaultState.settings.subscriptionVisibleCount
+  }
 }
 
 function normalizeQQKeywords(value: unknown): QQBotKeyword[] {
@@ -275,7 +288,7 @@ export class JsonStore implements StateStore {
           bark: normalizeBarkSettings(parsed.settings),
           maxUltraFastSubscriptions: normalizeSpeedQuota(parsed.settings?.maxUltraFastSubscriptions, defaultState.settings.maxUltraFastSubscriptions),
           maxFastSubscriptions: normalizeSpeedQuota(parsed.settings?.maxFastSubscriptions, defaultState.settings.maxFastSubscriptions),
-          subscriptionVisibleCount: Math.max(1, Math.min(10, Number(parsed.settings?.subscriptionVisibleCount) || defaultState.settings.subscriptionVisibleCount)),
+          ...taskHeight(parsed.settings),
           theme: resolveTheme(parsed.settings?.theme),
           priceDisplay: isPriceDisplay(parsed.settings?.priceDisplay) ? parsed.settings.priceDisplay : defaultPriceDisplay
         },
