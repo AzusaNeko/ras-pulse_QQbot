@@ -8,7 +8,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 const { buildSync } = require('esbuild')
 
 const root = join(__dirname, '..')
-const cache = join(root, 'node_modules', '.cache')
+const cache = process.env.MERCARI_PREVIEW_DIR || join(root, 'node_modules', '.cache')
 fs.mkdirSync(cache, { recursive: true })
 const runDir = fs.mkdtempSync(join(cache, 'preview-'))
 const profile = join(runDir, 'profile')
@@ -24,7 +24,9 @@ function mainModules() {
       resolveDir: root,
       contents: `
         export { MonitorEngine } from './src/main/monitor-engine'
+        export { SecretStore } from './src/main/secret-store'
         export { JsonStore } from './src/main/store'
+        export { encryptBackup, openBackup } from './src/main/google-backup'
         export { registerKeywordIpc } from './src/main/keyword-ipc'
       `
     },
@@ -40,7 +42,26 @@ const blocked = [], opened = [], checks = [], requests = []
 const exported = join(runDir, 'export.json')
 const incoming = join(runDir, 'import.json')
 const backups = join(profile, 'keyword-backups')
-const read = path => JSON.parse(fs.readFileSync(path, 'utf8'))
+const modules = mainModules()
+const cloud = []
+const account = {
+  sub: 'preview', email: 'demo@example.test',
+  drive: {
+    list: async name => cloud.filter(file => file.name === name).map(({ id, createdTime }) => ({ id, createdTime })),
+    download: async id => cloud.find(file => file.id === id).contents,
+    create: async (name, contents) => {
+      const id = 'file-' + cloud.length
+      cloud.push({ name, contents, id, createdTime: new Date().toISOString() })
+      return id
+    }
+  }
+}
+let signedIn = false
+const read = async path => {
+  const text = fs.readFileSync(path, 'utf8')
+  assert.doesNotMatch(text, /胶片相机|手动镜头|private|preview|example.test/)
+  return JSON.parse((await modules.openBackup(account, text)).keywords)
+}
 const js = expression => win.webContents.executeJavaScript(expression)
 const query = selector => 'document.querySelector(' + JSON.stringify(selector) + ')'
 const has = (selector, text) => js(query(selector) + '?.innerText.includes(' + JSON.stringify(text) + ')')
@@ -94,7 +115,19 @@ function setupIpc(registerKeywordIpc) {
     assert.equal(owner, win)
     return { canceled: false, filePaths: [incoming] }
   }
-  registerKeywordIpc(engine, () => win)
+  registerKeywordIpc(engine, () => win, {
+    status: async () => ({ email: signedIn ? account.email : undefined }),
+    login: async () => {
+      if (signedIn) {
+        account.email = 'second@example.test'
+        account.sub = 'second'
+      }
+      signedIn = true
+      return { email: account.email }
+    },
+    logout: async () => { signedIn = false },
+    connect: async () => { assert.ok(signedIn); return account }
+  })
   ipcMain.handle('app:update', (_, action) => { assert.equal(action, 'status'); return { phase: 'idle' } })
   ipcMain.handle('monitor:snapshot', () => engine.snapshot())
   ipcMain.handle('settings:update', (_, patch) => engine.updatePreferences(patch))
@@ -159,7 +192,7 @@ async function keywords(store) {
   const seed = ['胶片相机', '手动镜头', '闪光灯'].map(task)
   const file = { format: 'mercari-pulse-keywords', version: 1, tasks: seed }
   const preview = async data => {
-    fs.writeFileSync(incoming, JSON.stringify(data))
+    fs.writeFileSync(incoming, await modules.encryptBackup(account, { keywords: JSON.stringify(data) }))
     await click('.keyword-buttons button', '导入并预览')
     await until(() => js('!!document.querySelector(".keyword-preview")'), 'import preview')
   }
@@ -176,14 +209,14 @@ async function keywords(store) {
   assert.equal(engine.snapshot().subscriptions.length, 0)
   await merge('新增 3 · 更新 0 · 跳过 0')
   const ids = engine.snapshot().subscriptions.map(t => t.id)
-  await click('.keyword-buttons button', '导出 JSON')
+  await click('.keyword-buttons button', '导出加密文件')
   await until(() => has('.keyword-transfer [role=status]', '已导出 3 项'), 'export')
-  assert.deepEqual(read(exported), file)
+  assert.deepEqual(await read(exported), file)
   await click('dialog[aria-label="导入 / 导出"] [aria-label="关闭"]')
   await click('button[title="统一管理"]')
   const previous = fs.readdirSync(backups)
   assert.equal(previous.length, 1)
-  assert.deepEqual(read(join(backups, previous[0])).tasks, [])
+  assert.deepEqual((await read(join(backups, previous[0]))).tasks, [])
 
   const extra = Array.from({ length: 42 }, (_, i) => task('测试配件 ' + (i + 1)))
   const changed = [{ ...seed[0], minPrice: 1200, excludeKeyword: '故障' }, { ...seed[1], maxPrice: 5000 }]
@@ -191,6 +224,7 @@ async function keywords(store) {
   assert.equal(await js('document.querySelectorAll(".keyword-row").length'), 40)
   // The offscreen compositor may still be showing the previous dialog when
   // the new list first enters the DOM. Retry real input until it scrolls.
+  await delay(200)
   await until(async () => {
     const list = await point('.keyword-list')
     win.webContents.sendInputEvent({ type: 'mouseWheel', ...list, deltaX: 0, deltaY: -480, canScroll: true })
@@ -217,7 +251,7 @@ async function keywords(store) {
   await merge('新增 42 · 更新 1 · 跳过 3')
   const next = fs.readdirSync(backups).filter(name => !previous.includes(name))
   assert.equal(next.length, 1)
-  assert.deepEqual(read(join(backups, next[0])), file)
+  assert.deepEqual(await read(join(backups, next[0])), file)
   const saved = (await store.load()).subscriptions
   assert.deepEqual(saved.slice(0, 3).map(t => t.id), ids)
   assert.deepEqual(JSON.parse(engine.exportKeywordConfig().contents).tasks, [changed[0], seed[1], seed[2], ...extra])
@@ -332,8 +366,70 @@ async function favorites(state) {
   console.log('Favorites freshness, grid/list clicks, queue, auction price, sold and cooldown passed')
 }
 
+async function login() {
+  await click('.task-buttons button', '导入 / 导出')
+  assert.equal(await js('document.querySelectorAll(".keyword-buttons button:disabled").length'), 2)
+  await click('dialog[aria-label="导入 / 导出"] [aria-label="关闭"]')
+  await click('.google-trigger')
+  await capture('google-login')
+  await click('.google-panel .primary')
+  await until(() => has('.google-user', account.email), 'signed in')
+  assert.equal(cloud.length, 0)
+  await click('dialog[aria-label="Google 账号与备份"] [aria-label="关闭"]')
+}
+
+async function cloudRestore(state, store) {
+  const row = { id: 'm10000000000', name: '模拟收藏', status: 'SOLD_OUT', price: 12,
+    thumbnail: '', url: '', addedAt: Date.now() }
+  state.favorites.push(row)
+  win.webContents.send('monitor:event', { type: 'snapshot', snapshot: engine.snapshot() })
+  await click('.google-trigger')
+  await click('.google-storage input')
+  await capture('google-backup')
+  await click('.google-panel button', '上传备份')
+  assert.equal(cloud.length, 1)
+  await capture('google-confirm')
+  await click('.google-panel button', '确认上传')
+  await until(() => has('.google-panel', '已备份 45 项关键词和 1 件收藏'), 'Drive upload')
+  assert.equal(cloud.length, 2)
+  state.favorites.pop()
+  await click('.google-panel button', '从云端恢复')
+  await until(() => has('.google-files', '预览'), 'list cloud files')
+  await click('.google-files button')
+  await until(() => has('.keyword-preview', '收藏将新增 1 件'), 'cloud preview')
+  assert.equal(state.favorites.length, 0)
+  await capture('google-restore')
+  await click('.keyword-preview .primary')
+  await until(() => has('.keyword-result', '收藏新增 1 件'), 'restore only favorites')
+  assert.equal((await store.load()).favorites[0].name, row.name)
+  await click('.keyword-result .primary')
+  await click('.google-user button', '切换账号')
+  await until(() => js('!document.querySelector(".google-storage input").checked'), 'reset upload selection')
+  assert.equal(cloud.length, 2)
+  assert.ok(await has('.google-user', 'second@example.test'))
+  await click('.google-user button', '退出')
+  assert.equal(signedIn, false)
+  assert.equal(state.subscriptions.length, 45)
+  assert.equal(cloud.length, 2)
+  await click('dialog[aria-label="Google 账号与备份"] [aria-label="关闭"]')
+  await engine.removeFavorite(row.id)
+  console.log('Mock Google sign-in, explicit encrypted upload, favorite-only restore and logout passed')
+}
+
 async function run() {
-  const { MonitorEngine, JsonStore, registerKeywordIpc } = mainModules()
+  const { MonitorEngine, JsonStore, SecretStore, registerKeywordIpc } = modules
+  if (process.platform === 'win32') {
+    const secretPath = join(profile, 'google-session.dat')
+    const secrets = new SecretStore(secretPath, 'Google 登录信息')
+    const marker = 'synthetic-refresh-for-offline-test'
+    await secrets.set('google', marker)
+    const raw = JSON.parse(fs.readFileSync(secretPath, 'utf8'))
+    assert.ok(!Buffer.from(raw.google, 'base64').toString().includes(marker))
+    assert.equal(await new SecretStore(secretPath).get('google'), marker)
+    await secrets.delete('google')
+    assert.equal(await secrets.get('google'), undefined)
+    console.log('Windows safeStorage encrypted, reopened and deleted a synthetic credential')
+  }
   const isolated = session.fromPartition('preview-smoke', { cache: false })
   isolated.webRequest.onBeforeRequest(({ url }, done) => {
     const cancel = !/^(file|data|blob|about):/.test(url)
@@ -371,7 +467,9 @@ async function run() {
   await until(() => js('!!document.querySelector(\'button[title="统一管理"]\')'), 'dashboard')
   await themes(store)
   await settings(store)
+  await login()
   await keywords(store)
+  await cloudRestore(state, store)
   await sharedListings(state)
   await favorites(state)
   assert.equal((await store.load()).settings.qqBots[0].id, 'preserved')

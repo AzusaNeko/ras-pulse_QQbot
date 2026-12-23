@@ -11,6 +11,7 @@ import { MercariNetwork } from './network'
 import type { NetworkSettings } from '../shared/network'
 import { isSupportedMercariImageUrl, parseMercariItemReference } from './mercari-item-url'
 import { MonitorEngine } from './monitor-engine'
+import { GoogleAccount } from './google-auth'
 import { registerKeywordIpc } from './keyword-ipc'
 import { registerUpdateIpc } from './update-ipc'
 import { JsonStore } from './store'
@@ -224,6 +225,8 @@ function createWindow(): void {
     }
   })
 
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  window.webContents.on('will-navigate', event => event.preventDefault())
   window.once('ready-to-show', () => {
     if (!engine.settings().launchMinimized) window?.show()
   })
@@ -270,7 +273,10 @@ function registerIpc(): void {
   ipcMain.handle('app:get-version', () => app.getVersion())
   registerUpdateIpc(() => window, () => engine.saveBeforeUpdate())
   ipcMain.handle('monitor:snapshot', () => engine.snapshot())
-  registerKeywordIpc(engine, () => window)
+  const google = new GoogleAccount(new SecretStore(join(app.getPath('userData'), 'google-session.dat'), 'Google 登录信息'),
+    url => shell.openExternal(url))
+  registerKeywordIpc(engine, () => window, google)
+  app.once('before-quit', () => google.cancel())
   ipcMain.handle('monitor:add', (_event, input: NewSubscription) => engine.add(input))
   ipcMain.handle('monitor:update', (_event, id: string, patch: Partial<Subscription>) => engine.update(id, patch))
   ipcMain.handle('monitor:reorder', (_event, ids: string[]) => engine.reorder(ids))

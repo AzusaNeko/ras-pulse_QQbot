@@ -15,6 +15,7 @@ import type { ObservedListing, PersistedState, StateStore } from './store'
 import { countSpeedSlots, speedTier, normalizeSpeedQuota, speedLimit, ULTRA_FAST_INTERVAL_MS as MIN_INTERVAL_MS } from '../shared/intervals'
 import type { KeywordResult } from '../shared/keyword-config'
 import { exportKeywords, prepareMerge, previewKeywords, stageKeywords } from './keyword-config'
+import type { BackupCipher } from './google-backup'
 import { backupKeywords } from './keyword-files'
 
 /** At most this many activity records are retained for one monitored keyword. */
@@ -55,7 +56,10 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   private stopped = false
   private savePending = false
   private configWrite?: Promise<void>
-  private keywordPreview?: ReturnType<typeof previewKeywords>
+  private keywordPreview?: ReturnType<typeof previewKeywords> & {
+    favorites?: FavoriteSnapshot['favorites']
+    favoriteIds?: string
+  }
   private readonly baselineRetryAt = new Map<string, number>()
   /** Existing tasks silently absorb search results from the time the app was offline. */
   private readonly startupResyncPending = new Set<string>()
@@ -154,26 +158,45 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     return { contents: exportKeywords(this.state.subscriptions), count: this.state.subscriptions.length }
   }
 
-  async previewKeywordConfig(contents: string, fileName: string, backupPath: string) {
+  backupData(includeFavorites: boolean) {
+    return { keywords: this.exportKeywordConfig().contents,
+      favorites: includeFavorites ? structuredClone(this.state.favorites) : undefined }
+  }
+
+  async previewKeywordConfig(contents: string, fileName: string, backupPath: string, items?: FavoriteSnapshot['favorites']) {
     while (this.configWrite) await this.configWrite
-    this.keywordPreview = previewKeywords(contents, this.state, fileName, backupPath)
+    const pending = previewKeywords(contents, this.state, fileName, backupPath)
+    const favoriteIds = items && JSON.stringify(this.state.favorites.map(row => row.id))
+    const ids = new Set(this.state.favorites.map(row => row.id))
+    const favorites = items?.filter(row => {
+      if (ids.has(row.id)) return false
+      ids.add(row.id)
+      return true
+    })
+    if (items && favorites) pending.preview.favorites = { added: favorites.length, skipped: items.length - favorites.length }
+    this.keywordPreview = { ...pending, favorites, favoriteIds }
     return structuredClone(this.keywordPreview.preview)
   }
 
-  async mergeKeywordConfig(token: string, choices: number[]): Promise<KeywordResult> {
+  async mergeKeywordConfig(token: string, choices: number[], cipher: BackupCipher): Promise<KeywordResult> {
     while (this.configWrite) await this.configWrite
     const { edits, result, backupPath } = prepareMerge(this.state, this.keywordPreview, token, choices)
+    const { favorites, favoriteIds, preview } = this.keywordPreview!
     this.keywordPreview = undefined
-    if (!edits.size) return result
-    const backup = exportKeywords(this.state.subscriptions)
+    if (favorites && favoriteIds !== JSON.stringify(this.state.favorites.map(row => row.id)))
+      throw new Error('本机收藏已改变，请重新预览。')
+    if (!edits.size && !favorites?.length) return result
+    const backup = cipher.seal(this.backupData(!!favorites))
     const write = backupKeywords(backupPath, backup).then(async () => {
       const staged = stageKeywords(this.state, edits)
+      if (favorites) staged.next.favorites = [...this.state.favorites, ...favorites]
       try {
         await this.store.save(staged.next)
       } catch (error) {
         throw new Error(`存档写入失败，未合并任务。备份已保存至 ${backupPath}`, { cause: error })
       }
       staged.publish()
+      if (favorites) this.state.favorites.push(...favorites)
       for (const id of staged.reset) {
         this.pendingOffline.delete(id)
         this.startupResyncPending.delete(id)
@@ -188,7 +211,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     this.configWrite = write.catch(() => undefined).finally(() => { this.configWrite = undefined })
     await write
     this.emitSnapshot()
-    return { ...result, backupPath }
+    return { ...result, backupPath, favorites: preview.favorites }
   }
 
   private makeSubscription(input: NewSubscription): Subscription {
@@ -339,6 +362,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   }
 
   async addFavorite(item: MercariItem, verified = false): Promise<AppSnapshot> {
+    while (this.configWrite) await this.configWrite
     if (this.stopped) throw new Error('收藏检查已停止')
     if (this.state.favorites.some((favorite) => favorite.id === item.id)) return this.snapshot()
     const now = Date.now()
@@ -355,6 +379,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   }
 
   async removeFavorite(itemId: string): Promise<AppSnapshot> {
+    while (this.configWrite) await this.configWrite
     const favorite = this.state.favorites.find((item) => item.id === itemId)
     this.state.favorites = this.state.favorites.filter((favorite) => favorite.id !== itemId)
     this.favorites.remove(itemId)

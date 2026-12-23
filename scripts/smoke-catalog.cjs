@@ -34,6 +34,7 @@ async function run() {
   }
   ipcMain.handle('shell:open-external', (_, url) => { opened.push(url) })
   ipcMain.handle('app:update', (_, action) => { assert.equal(action, 'status'); return { phase: 'idle' } })
+  ipcMain.handle('google:status', () => ({ revision: 0 }))
   const win = new BrowserWindow({
     show: false, width: 1180, height: 780,
     webPreferences: { preload: join(out, 'preload/index.cjs'), offscreen: true, backgroundThrottling: false }

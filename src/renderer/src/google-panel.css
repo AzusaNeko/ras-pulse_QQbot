@@ -1,0 +1,20 @@
+.google-trigger {
+  height: 34px; max-width: 148px; padding: 0 10px; font-size: 13px;
+  color: var(--accent); background: var(--soft); border-radius: 18px;
+}
+.google-trigger:hover { box-shadow: inset 0 0 0 1px var(--accent); }
+.google-trigger span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.google-panel, .google-storage { display: grid; gap: 14px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.google-storage { padding: 16px; border-radius: 12px; background: var(--field); border: 1px solid var(--line); gap: 10px; }
+.google-storage h3, .google-user, .google-files button { display: flex; align-items: center; gap: 10px; }
+.google-storage h3 svg, .google-files strong, .google-user button { color: var(--accent); }
+.google-user strong { flex: 1; overflow-wrap: anywhere; user-select: text; }
+.google-user button { font-size: 13px; white-space: nowrap; }
+.google-files { max-height: 175px; overflow: auto; }
+.google-files button { justify-content: space-between; padding: 10px 4px; font-size: 13px; border-bottom: 1px solid var(--line); width: 100%; }
+.google-files button:hover { background: var(--hover); }
+.google-panel [role=status] { color: var(--positive); }
+@media(max-width: 1130px) {
+  .google-trigger { width: 34px; padding: 0; }
+  .google-trigger span { display: none; }
+}

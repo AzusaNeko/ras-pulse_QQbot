@@ -21,7 +21,12 @@ export type KeywordRow =
   | { kind: 'same' | 'new'; incoming: KeywordConfig }
   | { kind: 'conflict'; incoming: KeywordConfig; local: KeywordConfig }
 
+export type GoogleStatus = { email?: string; revision: number }
+export type CloudBackup = { id: string; createdTime: string }
+type FavoriteChanges = { added: number; skipped: number }
+
 export interface KeywordPreview {
+  favorites?: FavoriteChanges
   token: string
   fileName: string
   backupPath: string
@@ -30,6 +35,7 @@ export interface KeywordPreview {
 }
 
 export interface KeywordResult {
+  favorites?: FavoriteChanges
   added: number
   updated: number
   skipped: number

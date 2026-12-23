@@ -119,6 +119,7 @@ async function run() {
       maxFastSubscriptions: 1, maxUltraFastSubscriptions: 1, qqBots: [], subscriptionVisibleCount: 5 }
   }))
   ipcMain.handle('app:get-version', () => current)
+  ipcMain.handle('google:status', () => ({ revision: 0 }))
   ipcMain.handle('network:route', () => 'system')
   for (const name of ['bark:get-config']) ipcMain.handle(name, () => null)
   const compact = process.argv.includes('--compact')

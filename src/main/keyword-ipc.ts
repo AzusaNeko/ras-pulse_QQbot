@@ -1,11 +1,26 @@
 import { app, dialog, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { basename } from 'node:path'
+import type { Connection } from './google-backup'
+import { encryptBackup, openBackup } from './google-backup'
+import { backupName, maxEnvelopeBytes } from './google-drive'
 import { keywordBackupPath, keywordFileName, readKeywordFile, saveKeywordFile } from './keyword-files'
 import type { MonitorEngine } from './monitor-engine'
 
-export function registerKeywordIpc(engine: MonitorEngine, getWindow: () => BrowserWindow | null) {
-  const filters = [{ name: '关键词配置', extensions: ['json'] }]
+interface Accounts {
+  status(): Promise<{ email?: string }>
+  login(): Promise<{ email: string }>
+  logout(): Promise<void>
+  cancel(): void
+  connect(): Promise<Connection>
+}
+
+export function registerKeywordIpc(engine: MonitorEngine, getWindow: () => BrowserWindow | null, google: Accounts) {
+  const filters = [{ name: '账号加密配置', extensions: ['json'] }]
   const userData = app.getPath('userData')
+  let revision = 0
+  let busy = false
+  let pending: { token: string; sub: string; text: string } | undefined
+
   function owner(event: IpcMainInvokeEvent) {
     const window = getWindow()
     if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame)
@@ -13,25 +28,95 @@ export function registerKeywordIpc(engine: MonitorEngine, getWindow: () => Brows
     return window
   }
 
-  ipcMain.handle('monitor:export-keywords', async event => {
-    const { filePath, canceled } = await dialog.showSaveDialog(owner(event), {
-      title: '导出本地关键词配置', defaultPath: keywordFileName(), filters
+  // Never queue a write behind a login or allow an account change during I/O.
+  function handle<T extends unknown[]>(channel: string, run: (win: BrowserWindow, ...args: T) => Promise<unknown>) {
+    ipcMain.handle(channel, async (event, ...args: T) => {
+      const win = owner(event)
+      if (busy) throw new Error('其他账号或备份操作正在进行，请稍后重试。')
+      busy = true
+      try { return await run(win, ...args) }
+      finally { busy = false }
+    })
+  }
+
+  function checkRevision(expected: number) {
+    if (expected !== revision) throw new Error('账号已切换，请重新打开 Google 账号。')
+  }
+
+  async function preview(account: Connection, text: string, label: string) {
+    pending = undefined
+    const data = await openBackup(account, text)
+    const result = await engine.previewKeywordConfig(data.keywords, label + ' · ' + account.email,
+      keywordBackupPath(userData), data.favorites)
+    pending = { token: result.token, sub: account.sub, text }
+    return result
+  }
+
+  ipcMain.handle('google:cancel', event => { owner(event); google.cancel() })
+  ipcMain.handle('google:status', async event => {
+    owner(event)
+    const current = revision
+    const { email } = await google.status()
+    return { email, revision: current }
+  })
+  handle('google:login', async () => {
+    pending = undefined
+    const { email } = await google.login()
+    return { email, revision: ++revision }
+  })
+  handle('google:logout', async () => {
+    pending = undefined
+    await google.logout()
+    return { revision: ++revision }
+  })
+  handle('google:upload', async (_, expected: number, includeFavorites: boolean) => {
+    checkRevision(expected)
+    if (typeof includeFavorites !== 'boolean') throw new Error('请选择是否包含收藏。')
+    const account = await google.connect()
+    const data = engine.backupData(includeFavorites)
+    const text = await encryptBackup(account, data)
+    await account.drive.create(backupName, text)
+    return { count: JSON.parse(data.keywords).tasks.length, favorites: data.favorites?.length ?? 0 }
+  })
+  handle('google:list', async (_, expected: number) => {
+    checkRevision(expected)
+    return (await google.connect()).drive.list(backupName)
+  })
+  handle('google:preview', async (_, expected: number, id: string) => {
+    checkRevision(expected)
+    const account = await google.connect()
+    const file = (await account.drive.list(backupName)).find(file => file.id === id)
+    if (!file) throw new Error('当前账号没有该备份，请刷新列表。')
+    const text = await account.drive.download(id, maxEnvelopeBytes)
+    return preview(account, text, 'Drive · ' + new Date(file.createdTime).toLocaleString())
+  })
+  handle('monitor:export-keywords', async win => {
+    const { filePath, canceled } = await dialog.showSaveDialog(win, {
+      title: '导出账号加密配置', defaultPath: keywordFileName(), filters
     })
     if (canceled || !filePath) return
+    const account = await google.connect()
     const { contents, count } = engine.exportKeywordConfig()
-    await saveKeywordFile(filePath, contents, userData)
+    const text = await encryptBackup(account, { keywords: contents })
+    await saveKeywordFile(filePath, text, userData)
     return { filePath, count }
   })
-  ipcMain.handle('monitor:preview-keywords', async event => {
-    const { filePaths, canceled } = await dialog.showOpenDialog(owner(event), {
-      title: '导入本地关键词配置', properties: ['openFile'], filters
+  handle('monitor:preview-keywords', async win => {
+    const { filePaths, canceled } = await dialog.showOpenDialog(win, {
+      title: '导入账号加密配置', properties: ['openFile'], filters
     })
     if (canceled || !filePaths.length) return
     const path = filePaths[0]
-    return engine.previewKeywordConfig(await readKeywordFile(path), basename(path), keywordBackupPath(userData))
+    return preview(await google.connect(), await readKeywordFile(path), basename(path))
   })
-  ipcMain.handle('monitor:merge-keywords', (event, token: string, choices: number[]) => {
-    owner(event)
-    return engine.mergeKeywordConfig(token, choices)
+  handle('monitor:merge-keywords', async (_, token: string, choices: number[]) => {
+    if (!pending || token !== pending.token) throw new Error('预览已过期，请重新选择备份。')
+    const { sub, text } = pending
+    pending = undefined
+    const account = await google.connect()
+    if (account.sub !== sub) throw new Error('账号已切换，请重新预览。')
+    // Re-fetch the original key and authenticate the exact preview again.
+    const { cipher } = await openBackup(account, text)
+    return engine.mergeKeywordConfig(token, choices, cipher)
   })
 }

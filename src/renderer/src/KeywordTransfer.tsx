@@ -1,4 +1,4 @@
-import { memo, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { Download, Upload } from 'lucide-react'
 import {
   changedFields, planKeywords, type KeywordConfig, type KeywordPreview, type KeywordResult, type KeywordRow
@@ -78,6 +78,7 @@ function Preview({ preview, close, finish }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const plan = planKeywords(preview, adopted)
+  const changed = plan.changes.size > 0 || !!preview.favorites?.added
   const rows = preview.rows.map((row, index) => ({ row, index }))
   const visible = rows.filter(({ row }) => filter === 'all' || row.kind === filter)
   const conflicts = rows.filter(({ row }) => row.kind === 'conflict')
@@ -98,6 +99,7 @@ function Preview({ preview, close, finish }: {
     <Modal title="导入预览" onClose={() => { if (!busy) close() }}>
       <div className="keyword-preview">
         <p>{preview.fileName} · 新任务按文件顺序追加，本机已有任务保留原位置和历史。</p>
+        {preview.favorites && <p>收藏将新增 {preview.favorites.added} 件，跳过 {preview.favorites.skipped} 件。按商品 ID 去重，保留本机已有收藏，新增商品将参与状态检查。</p>}
         <fieldset disabled={busy || !!error}>
           <div className="keyword-tabs">
             {(Object.keys(tabs) as (keyof typeof tabs)[]).map(key => (
@@ -135,13 +137,13 @@ function Preview({ preview, close, finish }: {
           )}
         </fieldset>
         {plan.paused.size > 0 && <small className="warning">高速配额不足，{plan.paused.size} 项将暂停。可在任务列表中调整间隔后启用。</small>}
-        {error ? <p className="keyword-error" role="alert">{error}</p> : plan.changes.size > 0 ?
-          <small className="keyword-path">写入前将自动备份至 {preview.backupPath}</small> :
+        {error ? <p className="keyword-error" role="alert">{error}</p> : changed ?
+          <small className="keyword-path">写入前将加密备份至 {preview.backupPath}</small> :
           <p>没有需要写入的变更</p>}
         <div className="modal-actions">
           <strong>新增 {plan.added} · 更新 {plan.updated} · 跳过 {rows.length - plan.changes.size}</strong>
           <button className="text-button" disabled={busy} onClick={close}>{error ? '返回' : '取消'}</button>
-          <button className="primary" disabled={busy || !plan.changes.size || !!error} onClick={() => void confirm()}>
+          <button className="primary" disabled={busy || !changed || !!error} onClick={() => void confirm()}>
             {busy ? '合并中…' : '确认合并'}
           </button>
         </div>
@@ -150,16 +152,43 @@ function Preview({ preview, close, finish }: {
   )
 }
 
-function message(error: unknown) {
+export function message(error: unknown) {
   return (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
 }
 
-export const KeywordTransfer = memo(function KeywordTransfer() {
+export function useImportPreview() {
   const [preview, setPreview] = useState<KeywordPreview>()
   const [result, setResult] = useState<KeywordResult>()
+  const dialogs = <>
+    {preview && <Preview preview={preview} close={() => setPreview(undefined)} finish={value => {
+      setPreview(undefined)
+      setResult(value)
+    }} />}
+    {result && (
+      <Modal title="合并完成" onClose={() => setResult(undefined)}>
+        <div className="keyword-result">
+          <strong>新增 {result.added} · 更新 {result.updated} · 跳过 {result.skipped}</strong>
+          {result.favorites && <p>收藏新增 {result.favorites.added} 件，跳过 {result.favorites.skipped} 件。</p>}
+          {!!result.paused.length && <p>高速配额不足，以下 {result.paused.length} 项已暂停。{result.paused.join('、')}</p>}
+          {result.backupPath && <p>合并前的配置已加密备份，可用同一账号重新导入。<br />{result.backupPath}</p>}
+          <div className="modal-actions"><button className="primary" onClick={() => setResult(undefined)}>完成</button></div>
+        </div>
+      </Modal>
+    )}
+  </>
+  return { dialogs, setPreview }
+}
+
+export const KeywordTransfer = memo(function KeywordTransfer() {
+  const { dialogs, setPreview } = useImportPreview()
+  const [email, setEmail] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+
+  useEffect(() => {
+    void window.mercariPulse.googleStatus().then(status => setEmail(status.email ?? ''), err => setError(message(err)))
+  }, [])
 
   async function transfer(action: 'export' | 'import') {
     setBusy(true)
@@ -179,28 +208,16 @@ export const KeywordTransfer = memo(function KeywordTransfer() {
 
   return (
     <section className="keyword-transfer">
-      <h3>本地关键词配置</h3>
-      <p>仅迁移任务和监控选项。账号、代理、历史和收藏均不随文件迁移。</p>
+      <h3>加密配置文件</h3>
+      <p>{email ? '当前账号 · ' + email : '请先在右上角登录 Google 账号。'}</p>
+      <p>仅导出关键词和监控选项。首次导出会将随机密钥保存到 Google Drive，配置留在本机。导入需联网登录同一账号，旧明文文件无法导入。</p>
       <div className="keyword-buttons">
-        <button className="secondary-button" disabled={busy} onClick={() => void transfer('export')}><Download />导出 JSON</button>
-        <button className="secondary-button" disabled={busy} onClick={() => void transfer('import')}><Upload />导入并预览</button>
+        <button className="secondary-button" disabled={busy || !email} onClick={() => void transfer('export')}><Download />导出加密文件</button>
+        <button className="secondary-button" disabled={busy || !email} onClick={() => void transfer('import')}><Upload />导入并预览</button>
       </div>
       {notice && <p role="status">{notice}</p>}
       {error && <p className="keyword-error" role="alert">{error}</p>}
-      {preview && <Preview preview={preview} close={() => setPreview(undefined)} finish={value => {
-        setPreview(undefined)
-        setResult(value)
-      }} />}
-      {result && (
-        <Modal title="合并完成" onClose={() => setResult(undefined)}>
-          <div className="keyword-result">
-            <strong>新增 {result.added} · 更新 {result.updated} · 跳过 {result.skipped}</strong>
-            {!!result.paused.length && <p>高速配额不足，以下 {result.paused.length} 项已暂停。{result.paused.join('、')}</p>}
-            {result.backupPath && <p>合并前的关键词配置已备份，可重新导入此文件。<br />{result.backupPath}</p>}
-            <div className="modal-actions"><button className="primary" onClick={() => setResult(undefined)}>完成</button></div>
-          </div>
-        </Modal>
-      )}
+      {dialogs}
     </section>
   )
 })

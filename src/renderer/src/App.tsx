@@ -21,6 +21,7 @@ import { MonitorWorkspace } from './MonitorWorkspace'
 import { Favorites } from './Catalog'
 import { Preferences } from './Preferences'
 import { EmptyState, Modal, ThemePicker } from './Controls'
+import { GooglePanel } from './GooglePanel'
 import { SoftwareUpdate } from './SoftwareUpdate'
 
 const pages = {
@@ -239,6 +240,7 @@ export function App(): JSX.Element {
           >
             {settings.notificationsEnabled ? <Bell /> : <BellOff />}
           </button>
+          <GooglePanel tasks={snapshot.subscriptions.length} favorites={snapshot.favorites.length} />
         </div>
       </div>
       <main className={'content ' + page} key={page}>

@@ -1,0 +1,116 @@
+import { get } from 'node:http'
+import { createHash } from 'node:crypto'
+import { exportJWK, generateKeyPair, SignJWT } from 'jose'
+import { afterEach, expect, it, vi } from 'vitest'
+import { authorize, driveScope, GoogleAccount } from './google-auth'
+
+const credentials = async () => ({ client_id: 'sample.apps.googleusercontent.com', client_secret: 'fake-secret' })
+function local(url: string, retries = 0): Promise<number> {
+  return new Promise((resolve, reject) => {
+    get(url, { agent: false }, response => {
+      response.resume()
+      response.on('end', () => resolve(response.statusCode!))
+    }).on('error', (error: NodeJS.ErrnoException) => {
+      // Windows can time out the first loopback connect while test workers
+      // are starting. Retry only failed connects, never a delivered callback.
+      if (error.code === 'ETIMEDOUT' && error.syscall === 'connect' && retries > 0)
+        setTimeout(() => resolve(local(url, retries - 1)), 100)
+      else reject(error)
+    })
+  })
+}
+const email = 'demo@example.test'
+const saved = JSON.stringify({ refresh: 'test-refresh', email, client: 'sample.apps.googleusercontent.com', sub: '123' })
+function storage(initial?: string) {
+  let value = initial
+  return {
+    get: async () => value,
+    set: async (_key: string, next: string) => { value = next },
+    delete: async () => { value = undefined }
+  }
+}
+afterEach(() => vi.unstubAllGlobals())
+
+it('使用真实回环与 PKCE，拒绝错误 state，校验签名、nonce 和身份后只持久化刷新凭据', async () => {
+  const keys = await generateKeyPair('RS256')
+  const jwk = await exportJWK(keys.publicKey)
+  const store = storage()
+  let params!: URLSearchParams
+  let grant!: URLSearchParams
+  let invalid = ''
+  let wrongState = 0
+  const open = async (url: string) => {
+    params = new URL(url).searchParams
+    const callback = params.get('redirect_uri')!
+    wrongState = await local(callback + '?state=wrong&code=bad', 3)
+    await local(callback + '?code=sample&state=' + params.get('state'), 3)
+  }
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url.endsWith('/certs')) return Response.json({ keys: [{ ...jwk, kid: 'mock' }] })
+    if (url.endsWith('/userinfo')) return Response.json({ sub: '123', email })
+    grant = init.body as URLSearchParams
+    const id = await new SignJWT({ nonce: invalid === 'nonce' ? 'wrong' : params.get('nonce') })
+      .setProtectedHeader({ alg: 'RS256', kid: 'mock' }).setSubject('123')
+      .setIssuer('https://accounts.google.com').setIssuedAt().setExpirationTime('2m')
+      .setAudience(invalid === 'aud' ? 'other' : params.get('client_id')!).sign(keys.privateKey)
+    return Response.json({ id_token: id, access_token: 'sample-access', refresh_token: 'sample-refresh', scope: driveScope })
+  })
+  const account = new GoogleAccount(store, open, credentials)
+  await expect(account.login()).resolves.toEqual({ email })
+  expect(wrongState).toBe(400)
+  expect(params.get('redirect_uri')).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/)
+  expect(params.get('scope')).toBe('openid email profile ' + driveScope)
+  expect(params.get('code_challenge_method')).toBe('S256')
+  expect(params.get('code_challenge')).toBe(createHash('sha256').update(grant.get('code_verifier')!).digest('base64url'))
+  expect(grant.get('redirect_uri')).toBe(params.get('redirect_uri'))
+  expect(grant.get('code')).toBe('sample')
+  expect(params.has('client_secret')).toBe(false)
+  const first = await store.get()
+  expect(first).not.toMatch(/sample-access|fake-secret/)
+  expect(first).toContain('sample-refresh')
+  for (invalid of ['nonce', 'aud']) {
+    await expect(account.login()).rejects.toThrow()
+    expect(await store.get()).toBe(first)
+  }
+  await account.logout()
+  await expect(account.connect()).rejects.toThrow('请先')
+})
+
+it('取消登录会关闭本机回调', async () => {
+  const controller = new AbortController()
+  let redirect = ''
+  await expect(authorize('test', async url => {
+    redirect = new URL(url).searchParams.get('redirect_uri')!
+    controller.abort()
+  }, controller.signal)).rejects.toThrow('取消')
+  await expect(local(redirect)).rejects.toThrow()
+})
+
+it('未登录不访问网络，刷新授权失败和离线保留原本机数据并隐藏错误正文', async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ error: 'invalid_grant', detail: 'secret' }, { status: 400 }))
+    .mockRejectedValueOnce(new Error('private token'))
+  vi.stubGlobal('fetch', fetcher)
+  const empty = new GoogleAccount(storage(), vi.fn(), credentials)
+  await expect(empty.connect()).rejects.toThrow('登录')
+  expect(fetcher).not.toHaveBeenCalled()
+  const store = storage(saved)
+  const account = new GoogleAccount(store, vi.fn(), credentials)
+  await expect(account.connect()).rejects.toThrow('授权已失效')
+  await expect(account.connect()).rejects.toThrow('检查网络')
+  expect(await store.get()).toBe(saved)
+  expect(await account.status()).toEqual({ email })
+})
+
+it('刷新后重新核对 Google UserInfo 的 sub 和 Drive 授权范围', async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ access_token: 'test', scope: 'openid' }))
+    .mockResolvedValueOnce(Response.json({ access_token: 'test', scope: driveScope }))
+    .mockResolvedValueOnce(Response.json({ email, sub: 'wrong' }))
+    .mockResolvedValueOnce(Response.json({ access_token: 'test', scope: driveScope }))
+    .mockResolvedValueOnce(Response.json({ email, sub: '123' }))
+  vi.stubGlobal('fetch', fetcher)
+  const account = new GoogleAccount(storage(saved), vi.fn(), credentials)
+  await expect(account.connect()).rejects.toThrow('授权')
+  await expect(account.connect()).rejects.toThrow('授权')
+  expect((await account.connect()).sub).toBe('123')
+  expect(fetcher.mock.calls[0][1].body.get('grant_type')).toBe('refresh_token')
+})

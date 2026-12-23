@@ -1,0 +1,40 @@
+# Mercari Pulse 的 Google 登录与换机备份
+
+不需要自建服务器。启动、查看本机数据和使用原有监控功能都不要求登录 Google。商品轮询仍须能连接 Mercari。只有导入、导出和云端备份需要访问 Google。
+
+## 首次配置 Google Cloud
+
+1. 在 [Google Cloud](https://console.cloud.google.com/) 新建或选择专用项目。在 [API 库](https://console.cloud.google.com/apis/library/drive.googleapis.com) 启用 Google Drive API。
+2. 进入 [Google Auth Platform](https://console.cloud.google.com/auth/overview)。在 Branding 填写应用名、支持邮箱和开发者联系邮箱。个人 Gmail 选 External，先保留 Testing。在 Audience → Test users 添加准备登录的邮箱。只有限定本组织的 Workspace 应用才考虑 Internal。
+3. 在 Data Access 中添加并保存下表的权限。控制台可能用完整地址展示 email、profile。不要申请整个网盘的读写权限。
+4. 在 Clients → Create client 选择 **Desktop app（桌面应用）**，例如命名为 Mercari Pulse Desktop。创建后立即下载 JSON，保管原件。桌面客户端使用系统浏览器和临时的 `http://127.0.0.1:<端口>/` 回调，无需公网回调域名、Web 客户端、API Key 或服务账号。
+5. 将文件重命名为 `google-desktop.json`，保存到当前 Windows 用户的 `%USERPROFILE%\.config\mercari-pulse\`。确保文件没有重复的 .json 后缀。桌面凭据顶层包含 `installed`。应用在登录时读取文件，未配置时可继续使用本机功能。请勿将文件、授权码或令牌发到聊天、日志或版本库。
+6. 在另一台电脑上，用同一项目的同一份桌面客户端配置，保存在那台电脑当前用户的上述目录。两台电脑分别在右上角登录同一个 Google 账号。不复制浏览器会话、本机令牌或完整存档。
+
+| 应用申请的权限 | 用途 |
+| --- | --- |
+| `openid` | 验证账号的稳定标识 sub |
+| `email` | 展示邮箱，供上传前核对 |
+| `profile` | Google 基础身份资料 |
+| `https://www.googleapis.com/auth/drive.appdata` | 读取和写入此应用在当前账号下的隐藏数据 |
+
+Google 的[同意屏幕配置](https://developers.google.com/workspace/guides/configure-oauth-consent)、[桌面客户端](https://developers.google.com/workspace/guides/create-credentials#desktop-app)、[桌面授权流程](https://developers.google.com/identity/protocols/oauth2/native-app)和[应用数据空间](https://developers.google.com/workspace/drive/api/guides/appdata)说明了这些设置。外部应用处于 Testing 且包含 Drive 权限时，[刷新令牌通常在 7 天后失效](https://developers.google.com/identity/protocols/oauth2#expiration)。可从「切换账号」重新选原账号授权。准备公开分发时请另行检查发布状态、品牌和 Google 要求的审核事项。
+
+## 两种换机方式
+
+- **文件迁移**。在「导入 / 导出」或「统一管理」中选择「导出加密文件」。两处都只导出关键词及其监控选项。第一次会在线创建并回读随机密钥，配置文件仅写入选定的本地路径。将文件复制到新电脑，选择「导入并预览」。
+- **云端备份**。在右上角选择是否包含收藏，点击「上传备份」，核对邮箱与范围后「确认上传」。每次生成独立版本，按时间列出，旧版本继续占用 Drive 空间。在新电脑选择「从云端恢复」并预览指定版本。不会定时上传、双向同步或自动覆盖旧版本。
+
+关键词保留顺序、搜索模式、分类、排除词、价格范围、检查间隔、初始数量和任务开关。收藏默认不选。勾选后备份商品 ID、名称、价格、状态、店铺类型、拍卖标记、收藏时间及受支持的缩略图路径。商品链接按 ID 重建。不会上传本机存档、网络与代理配置、Bark 设备或密钥、QQ 绑定、日志、历史、去重数据或 Google 会话。请勿把密码等信息写在关键词或排除词中。
+
+**恢复是合并操作。** 预览不修改本机。冲突默认保留本机，可逐项或批量采用导入。相同、无效的任务跳过。保留已有任务的 ID、历史和关联，高速配额不足时超额任务暂停。收藏只按商品 ID 补缺，从不覆盖本机已有商品或删除本机条目。新增的收藏按原有规则参与后续检查。确认时再次联网验证身份、原密钥和预览内容，检查任务、配额、顺序及相关收藏是否变化。先在用户数据目录的 `keyword-backups` 保存加密备份，再写入本机。包含收藏的合并会一并备份原有收藏。重新导入备份也采用合并规则，不会删除后来新增的条目。
+
+关键词最多 5000 项，原始关键词配置最多 4 MiB。收藏最多 10000 件，压缩前合计最多 12 MiB，加密文件上限约 5 MB。超限时停止操作并保留本机数据。
+
+## 账号与异常处理
+
+- **旧版本**。保留已有本机数据和旧文件。旧版明文、旧自动备份和完整存档不能证明归属，本版拒绝导入。可在仍保留本机数据的原电脑登录后重新导出。仅剩旧明文时没有直接导入通道。
+- **退出或换号**。退出清除本机保存的 Google 会话，保留浏览器登录状态、Google 授权、云端版本和本机任务。切换失败保留之前的会话。切换后需重新预览，重新选择是否包含收藏。不同账号共用本机数据，确认上传前应检查目标邮箱和本机内容。
+- **无法连接或授权失效**。确认网络可以访问 Google 登录、证书、用户信息和 Drive API。Google 请求独立于 Mercari 的代理选项。检查测试用户、Drive API、应用数据授权和客户端文件。重新登录后再预览。上传超时时先查看云端版本，以免重复上传。
+- **密钥缺失**。先检查账号及客户端项目。不要清理 Google Drive 中的应用隐藏数据。删除密钥后，原加密文件和对应云端版本无法恢复。重新创建密钥只适用于新导出。本机数据仍在时可重新导出。
+- **保护范围**。主进程使用 PKCE、state、nonce 和经过签名验证的 Google 身份，按 [Google 的稳定标识 sub](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token) 绑定。刷新凭据通过 Electron [safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage) 加密保存。每次操作重新获取访问令牌并核对账号。随机 256 位密钥单独保存在该账号的 appDataFolder 中，加密文件采用 AES-256-GCM，认证数据包含版本、密钥编号与 sub。文件不包含解密密钥。此机制限制应用内的跨账号导入，无法阻止能访问本机数据或已授权账号的人主动复制、分享或重新导出内容。

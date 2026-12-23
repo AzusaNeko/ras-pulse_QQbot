@@ -1,6 +1,6 @@
 import type { SearchOptions } from './search-mode'
 import type { AppUpdateState, UpdateAction } from './app-update'
-import type { KeywordPreview, KeywordResult } from './keyword-config'
+import type { KeywordPreview, KeywordResult, GoogleStatus, CloudBackup } from './keyword-config'
 import type { ConnectionAttempt, NetworkRoute, NetworkSettings } from './network'
 export type MonitorStatus = 'watching' | 'paused' | 'checking' | 'backoff' | 'error'
 
@@ -273,6 +273,13 @@ export interface MercariPulseApi {
   runUpdate(action: UpdateAction): Promise<void>
   onUpdateState(listener: (state: AppUpdateState) => void): () => void
   getSnapshot(): Promise<AppSnapshot>
+  googleStatus(): Promise<GoogleStatus>
+  googleLogin(): Promise<GoogleStatus>
+  cancelGoogleLogin(): Promise<void>
+  googleLogout(): Promise<GoogleStatus>
+  uploadBackup(revision: number, favorites: boolean): Promise<{ count: number; favorites: number }>
+  listBackups(revision: number): Promise<CloudBackup[]>
+  previewBackup(revision: number, id: string): Promise<KeywordPreview>
   exportKeywordConfig(): Promise<{ filePath: string; count: number } | undefined>
   previewKeywordConfig(): Promise<KeywordPreview | undefined>
   mergeKeywordConfig(token: string, choices: number[]): Promise<KeywordResult>
