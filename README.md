@@ -2,7 +2,7 @@
 
 Ras Pulse 是一个面向日本二手交易平台的低延迟桌面关键词动态提醒工具。它在独立的 Electron 主进程中持续检查最新商品，检测到建立基线后出现的新商品时，通过桌面通知、应用内列表和 Bark 手机推送提醒用户。
 
-**5.0.7 正在本地开发，尚未发布。** 下文包含本轮开发中的任务列表、可选 QQ 机器人和 Windows 升级流程。详细版本记录见 [CHANGELOG.md](CHANGELOG.md)。
+**5.0.7 正式版**支持按窗口高度调整任务列表，可按需开启 QQ 机器人。Windows 安装器在升级前会备份本机存档。详细版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 可直接在浏览器离线打开的项目功能介绍位于 [docs/project-overview.html](docs/project-overview.html)。
 
