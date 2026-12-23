@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="在 Windows 上跟踪日本 Mercari 的商品上新、价格变化与在售状态。可选用 Google 账号加密备份和恢复监控配置。">
+  <meta name="referrer" content="no-referrer">
+  <title>Mercari Pulse · Windows 商品监控与提醒</title>
+  <link rel="icon" href="mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <a class="logo" href="./"><img src="mark.svg" width="36" height="36" alt="">Mercari Pulse</a>
+  <nav aria-label="主导航"><a href="privacy.html">隐私政策</a><a href="terms.html">服务条款</a><a href="https://github.com/AzusaNeko/ras-pulse_QQbot/issues">联系开发者</a></nav>
+</header>
+<main>
+  <section class="hero">
+    <div>
+      <h1>想找的商品上新，<br>桌面就有提醒。</h1>
+      <p>Mercari Pulse 是一款独立的 Windows 桌面工具。设好关键词和预算，它会定时查看日本 Mercari 的公开商品，提醒你关注上新、降价和补货。</p>
+      <div class="cta">
+        <a class="get" href="https://github.com/AzusaNeko/ras-pulse_QQbot/releases/latest">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+          去 GitHub 下载
+        </a>
+        <small>Windows x64 · 选择 Setup.exe</small>
+      </div>
+    </div>
+    <figure class="demo" aria-label="上新商品提醒示例">
+      <div class="listing">
+        <div class="photo">
+          <img src="camera.svg" alt="银黑色胶片相机插图">
+          <span class="new">上新</span><span class="watch" aria-hidden="true">♥</span>
+        </div>
+        <div class="caption">
+          <small>胶片相机 · 刚刚</small>
+          <h3>35mm 胶片相机，含镜头</h3>
+          <div class="price"><strong>¥8,500</strong><span>日元</span></div>
+        </div>
+      </div>
+      <figcaption>商品动态示例 · 模拟数据</figcaption>
+    </figure>
+  </section>
+  <section class="band">
+    <h2>从关键词到收藏</h2>
+    <section>
+      <div>
+        <h3>设定监控条件</h3>
+        <p>在「新增监控」中填写关键词、排除词和价格范围。首次检查记录已有商品，随后再有符合条件的上新时才提醒你。</p>
+      </div>
+      <div>
+        <h3>查看动态，跟踪价格</h3>
+        <p>同一商品命中多个关键词时，「全部动态」只显示一张卡片。收藏后可以查看价格和在售状态的变化，点击商品可在浏览器打开原页面。也可选用 Bark 接收手机提醒。</p>
+      </div>
+    </section>
+  </section>
+  <section class="band">
+    <h2>可选的 Google 登录</h2>
+    <section>
+      <div>
+        <h3>在本机使用，无需登录</h3>
+        <p>监控、查看动态和收藏都可以直接使用。需要换机时，在桌面应用右上角选择「Google 登录」，通过系统浏览器授权。</p>
+      </div>
+      <div>
+        <h3>用自己的 Google Drive 备份</h3>
+        <p>账号标识用于核对备份归属，邮箱用于显示当前账号。应用只请求访问自己的 Drive 应用数据空间，用于存放加密密钥和你确认上传的备份，不能浏览你的其他网盘文件。</p>
+        <p>默认只备份关键词和监控选项，收藏需要另外勾选。换机后用同一账号登录，先预览，再决定合并哪些内容。<a href="privacy.html">查看隐私政策和数据删除方式</a></p>
+      </div>
+    </section>
+  </section>
+  <section class="band">
+    <h2>使用与支持</h2>
+    <section>
+      <h3>由 AzusaNeko 独立开发与维护</h3>
+      <p>本项目与 Mercari、Google 均无官方隶属关系。商品信息和交易结果以原平台为准。请阅读<a href="terms.html">服务条款</a>，遇到问题可到 <a href="https://github.com/AzusaNeko/ras-pulse_QQbot/issues">GitHub Issues</a> 反馈，勿公开账号或密钥。</p>
+    </section>
+  </section>
+</main>
+<footer>
+  <span>Mercari Pulse · AzusaNeko</span>
+  <nav aria-label="页脚导航"><a href="./">首页</a><a href="privacy.html">隐私政策</a><a href="terms.html">服务条款</a><a href="https://github.com/AzusaNeko/ras-pulse_QQbot">GitHub</a></nav>
+</footer>
+</body>
+</html>

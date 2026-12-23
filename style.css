@@ -1,0 +1,81 @@
+:root {
+  color-scheme: light;
+  --ink:#122c32;
+  --text:#435960;
+  --accent:#006f5b;
+  --line:#dce5e2;
+  --paper:#fbfcfa;
+  font:16px/1.75 "Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  color:var(--ink);
+  background:var(--paper);
+}
+* {box-sizing:border-box}
+body,h1,h2,h3,p,figure,ul {margin:0}
+a {color:var(--accent);text-underline-offset:.25em}
+a:hover {color:#015142}
+a:focus-visible {outline:3px solid #0c9078;outline-offset:5px;border-radius:4px}
+header,footer,.hero,.band {width:min(1112px,90%);margin-inline:auto}
+header,footer,nav,.logo,.cta,.price,.watch {display:flex;align-items:center}
+header,footer {justify-content:space-between;gap:20px}
+header {padding-block:22px;border-bottom:1px solid var(--line)}
+.logo {gap:10px;font-size:20px;font-weight:700;letter-spacing:-.6px;white-space:nowrap}
+nav {gap:clamp(16px,2.7vw,36px);flex-wrap:wrap}
+.logo,nav a {color:var(--ink);text-decoration:none}
+nav a {font-size:14px}
+nav a:hover,nav a[aria-current] {text-decoration:underline;color:var(--accent)}
+footer {border-top:1px solid var(--line);padding-block:32px 44px;font-size:14px;color:var(--text);flex-wrap:wrap}
+.hero {display:grid;grid-template-columns:1.1fr 1fr;gap:6%;padding-block:clamp(50px,7vw,100px);align-items:center}
+h1,h2,h3 {line-height:1.3;text-wrap:balance}
+.hero h1 {font-size:clamp(40px,4.8vw,65px);letter-spacing:-.048em;font-weight:750;line-height:1.23}
+.hero p {margin:23px 0 31px;color:var(--text);font-size:clamp(16px,1.42vw,19px);max-width:27em}
+.cta {gap:20px;flex-wrap:wrap}
+.get {display:inline-flex;align-items:center;gap:11px;background:var(--ink);color:white;border-radius:11px;padding:13px 21px;text-decoration:none;font-size:16px;font-weight:600}
+.get:hover {background:var(--accent);color:white}
+.cta small {font-size:14px;color:var(--text)}
+.demo {position:relative;display:grid;place-items:center;isolation:isolate;min-height:420px;border-radius:32px;background-color:#e1f4ed;background-image:radial-gradient(#8cb4a968 .8px,transparent 1px);background-size:17px 17px;overflow:hidden;padding:36px 18px 48px}
+.demo::before,.demo::after {content:"";position:absolute;width:81%;aspect-ratio:1;border:1px solid #aad5c9;border-radius:50%;z-index:-1}
+.demo::after {width:117%}
+.listing {width:min(84%,318px);border-radius:20px;background:white;box-shadow:0 20px 40px -12px #193f3945;overflow:hidden;border:5px solid white}
+.photo {position:relative;background:#e8ede7;border-radius:15px;overflow:hidden}
+.photo img {width:100%;display:block}
+.new {position:absolute;top:12px;left:12px;background:#8aebcc;color:#143c31;padding:2px 10px;border-radius:6px;font-size:12px;font-weight:600}
+.watch {position:absolute;top:12px;right:12px;border-radius:50%;width:30px;height:30px;justify-content:center;color:#d94e62;background:white;font-size:17px}
+.caption {padding:13px 15px 15px}
+.caption small {color:#526766;font-size:12px}
+.caption h3 {font-size:16px;margin:4px 0 9px}
+.price {gap:9px;font-size:21px;line-height:1.4}
+.price span {font-size:12px;color:var(--text)}
+.demo figcaption {position:absolute;bottom:12px;font-size:12px;letter-spacing:.05em;color:#44665e}
+.band {border-top:1px solid var(--line);display:grid;grid-template-columns:1fr 2fr;gap:7%;padding-block:50px}
+.band h2 {font-size:clamp(24px,2.45vw,33px);letter-spacing:-.04em}
+.band h3 {font-size:18px}
+.band p,.copy p,.copy li {color:var(--text)}
+.band p {margin-top:7px}
+.band div+div {margin-top:25px}
+.copy {width:min(750px,90%);margin:58px auto 88px}
+.copy h1 {font-size:clamp(32px,4vw,48px);letter-spacing:-.04em}
+.copy .date {font-size:14px;margin:8px 0 28px}
+.copy h2 {font-size:23px;letter-spacing:-.02em;margin:38px 0 12px}
+.copy p+p,.copy li+li {margin-top:12px}
+.copy strong {color:var(--ink)}
+.copy ul {padding-inline-start:1.25em;margin-top:13px}
+.copy code {overflow-wrap:anywhere;font-size:.92em}
+.copy .intro {padding:20px 24px;border-left:3px solid #00856e;background:#eaf6f1;border-radius:0 12px 12px 0}
+@media(max-width:820px){
+  .hero,.band {grid-template-columns:1fr;gap:28px}
+  .hero h1 {font-size:clamp(36px,8vw,58px)}
+  .demo {min-height:auto}
+  .hero p {max-width:34em;margin:18px 0 24px}
+  .band {padding-block:36px}
+}
+@media(max-width:610px){
+  header {flex-direction:column;align-items:flex-start;gap:13px;padding-block:18px}
+  .logo {font-size:19px}
+  .logo img {width:31px;height:31px}
+  nav {gap:12px 20px}
+  .hero {padding-block:36px}
+  .cta {gap:12px 16px}
+  .demo {padding:24px 12px 44px;border-radius:22px}
+  .caption {padding:10px 11px}
+  .copy {margin:34px auto 50px}
+}

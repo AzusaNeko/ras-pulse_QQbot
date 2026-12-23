@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 244" fill="none">
+  <defs>
+    <linearGradient id="silver" x2=".4" y2="1"><stop stop-color="#fafaf4"/><stop offset=".46" stop-color="#dde3dd"/><stop offset="1" stop-color="#98aaa8"/></linearGradient>
+    <linearGradient id="leather" x2=".6" y2="1"><stop stop-color="#2c4349"/><stop offset="1" stop-color="#0b1920"/></linearGradient>
+    <radialGradient id="glass"><stop stop-color="#080f1a"/><stop offset=".57" stop-color="#203847"/><stop offset=".83" stop-color="#397877"/><stop offset="1" stop-color="#08191e"/></radialGradient>
+    <pattern id="grain" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M0 2l2-2M2 4l2-2" stroke="#fff" opacity=".08"/></pattern>
+  </defs>
+  <ellipse cx="207" cy="216" rx="135" ry="10" fill="#486961" opacity=".18"/>
+  <g transform="rotate(-7 210 125)" stroke="#132a31" stroke-width="2.6">
+    <rect x="93" y="40" width="51" height="19" rx="5" fill="url(#silver)"/>
+    <rect x="164" y="47" width="30" height="12" rx="3" fill="#69918a"/>
+    <rect x="277" y="42" width="38" height="14" rx="4" fill="url(#silver)"/>
+    <path d="M101 44v9m6-9v9m6-9v9m6-9v9m6-9v9m6-9v9m6-9v9" opacity=".45" stroke-width="1.5"/>
+    <rect x="75" y="54" width="270" height="145" rx="13" fill="url(#silver)"/>
+    <path d="M75 99h270v86H75z" fill="url(#leather)"/>
+    <path d="M75 99h270v86H75z" fill="url(#grain)" stroke="none"/>
+    <rect x="272" y="65" width="57" height="24" rx="4" fill="#192c33"/>
+    <rect x="283" y="70" width="31" height="14" rx="2" fill="url(#glass)"/>
+    <rect x="234" y="68" width="23" height="17" rx="3" fill="#fefcf1"/>
+    <path d="M238 72h15m-15 5h15m-15 4h15" opacity=".3" stroke-width="1.4"/>
+    <circle cx="107" cy="76" r="6.5" fill="#ea7654"/>
+    <path d="M127 72h39m-39 7h24" stroke-linecap="round"/>
+    <circle cx="207" cy="138" r="69" fill="url(#silver)"/>
+    <circle cx="207" cy="138" r="62" fill="url(#leather)"/>
+    <circle cx="207" cy="138" r="54" stroke="#98aca8" stroke-width="4" stroke-dasharray="1 5"/>
+    <circle cx="207" cy="138" r="45" stroke="#a6c3ba" fill="url(#glass)"/>
+    <circle cx="207" cy="138" r="21" fill="#091721"/>
+    <path d="M177 129q8-24 32-23" stroke="#cdffed" stroke-width="6" stroke-linecap="round" opacity=".74"/>
+    <circle cx="222" cy="154" r="8" stroke="none" fill="#b1e6f7" opacity=".58"/>
+    <path d="M310 115v54m8-54v54m8-54v54" opacity=".2" stroke="#afc7c0" stroke-linecap="round"/>
+  </g>
+</svg>
