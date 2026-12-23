@@ -320,6 +320,7 @@ function SubscriptionCard({
         >
           <span className="task-title">
             <strong>{item.keyword}</strong>
+            {item.qqLocal && <small className="qq-local" title="此任务仅保存在本机，不导出或同步到 Drive">仅本机</small>}
             <small>{count}</small>
           </span>
           <span className="task-state">

@@ -14,6 +14,8 @@ export interface LogEntry {
 }
 
 export interface Subscription extends SearchOptions {
+  /** A search created only for a QQ subscription. */
+  qqLocal?: boolean
   wholeCategory?: boolean
   id: string
   keyword: string
@@ -148,6 +150,7 @@ export interface AppSettings {
   /** Number of expanded monitoring tasks visible before their list scrolls. */
   subscriptionVisibleCount: number
   theme: AppTheme
+  qqFeatureEnabled: boolean
   qqBotEnabled: boolean
   qqBotAppId: string
   qqBotTargets: QQBotTarget[]
@@ -203,7 +206,7 @@ export interface QQBotTarget {
 }
 
 export interface QQBotConfig {
-  bots: Array<QQBotAccount & { secretConfigured: boolean }>
+  bots: Array<QQBotAccount & { secretConfigured: boolean; status: string }>
 }
 
 export interface QQCommandPanelSyncResult {
@@ -212,10 +215,21 @@ export interface QQCommandPanelSyncResult {
   panelIds: Partial<Record<QQBotTargetType, string>>
 }
 
-export interface SaveQQBotConfigInput {
-  bot: QQBotAccount
-  /** Empty keeps the existing local secret. It is never returned to the renderer. */
-  appSecret?: string
+export type QQEdit =
+  | { kind: 'account'; id?: string; appId: string; appSecret?: string }
+  | { kind: 'enable'; id: string; enabled: boolean }
+  | { kind: 'delete'; id: string }
+  | { kind: 'target'; id: string; type: QQBotTargetType; targetId: string; label: string; enabled: boolean }
+  | { kind: 'removeTarget'; id: string; target: string }
+  | { kind: 'subscribe'; id: string; target: string; keyword: string; excludeKeywords: string[] }
+  | { kind: 'unsubscribe'; id: string; target: string; keyword: string }
+
+export interface QQApi {
+  toggle(enabled: boolean): Promise<AppSnapshot>
+  config(): Promise<QQBotConfig>
+  edit(edit: QQEdit): Promise<void>
+  test(id: string): Promise<{ delivered: number; failed: number }>
+  panels(id: string): Promise<QQCommandPanelSyncResult>
 }
 
 export interface FavoriteSnapshot {
@@ -259,7 +273,7 @@ export interface BulkSubscriptionPatch {
 }
 
 export interface MonitorEvent {
-  type: 'snapshot' | 'new-item' | 'favorite-update' | 'favorite-progress' | 'progress' | 'network'
+  type: 'qq-config' | 'snapshot' | 'new-item' | 'favorite-update' | 'favorite-progress' | 'progress' | 'network'
   favoriteSnapshot?: FavoriteSnapshot
   networkRoute?: NetworkRoute
   subscriptions?: Subscription[]

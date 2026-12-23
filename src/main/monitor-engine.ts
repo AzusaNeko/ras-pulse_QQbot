@@ -17,6 +17,7 @@ import type { KeywordResult } from '../shared/keyword-config'
 import { exportKeywords, prepareMerge, previewKeywords, stageKeywords } from './keyword-config'
 import type { BackupCipher, BackupData } from './google-backup'
 import { fingerprint, stageSync, type SyncCheckpoint } from './sync-config'
+import { stageWithLocalQQTasks } from './qq-local-tasks'
 import { backupKeywords } from './keyword-files'
 import { isPriceDisplay } from '../shared/exchange-rate'
 
@@ -137,7 +138,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     await this.store.save(this.state)
   }
 
-  // Keep legacy QQ accounts and bindings on disk, outside the active UI and delivery plan.
+  // Account details are available only through the gated local QQ service.
   private activeSettings(): AppSettings {
     return { ...this.state.settings, qqBots: [], qqBotEnabled: false, qqBotAppId: '', qqBotTargets: [],
       qqCommandPanelIds: {}, qqCommandPanelAppId: '' }
@@ -158,7 +159,8 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   }
 
   exportKeywordConfig() {
-    return { contents: exportKeywords(this.state.subscriptions), count: this.state.subscriptions.length }
+    const tasks = this.state.subscriptions.filter(task => !task.qqLocal)
+    return { contents: exportKeywords(tasks), count: tasks.length }
   }
 
   backupData(includeFavorites: boolean) {
@@ -169,7 +171,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   get syncCheckpoint() { return this.state.googleSync }
 
   syncFingerprint(include: boolean) {
-    return fingerprint(this.state.subscriptions, include ? this.state.favorites : undefined)
+    return fingerprint(this.state.subscriptions.filter(task => !task.qqLocal), include ? this.state.favorites : undefined)
   }
 
   async configureSync(checkpoint?: SyncCheckpoint) {
@@ -186,7 +188,9 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     while (this.configWrite) await this.configWrite
     if (this.stopped || this.state.googleSync?.owner !== checkpoint.owner ||
         expected !== JSON.stringify(this.syncFingerprint(checkpoint.include))) return false
-    const staged = stageSync(this.state, data, checkpoint)
+    const staged = this.state.subscriptions.some(task => task.qqLocal)
+      ? stageWithLocalQQTasks(this.state, data, checkpoint)
+      : stageSync(this.state, data, checkpoint)
     const write = this.store.save(staged.next).then(() => {
       staged.publish()
       for (const { id } of staged.removed) {
@@ -241,7 +245,11 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     if (!edits.size && !favorites?.length) return result
     const backup = cipher.seal(this.backupData(!!favorites))
     const write = backupKeywords(backupPath, backup).then(async () => {
+      const adopted = this.state.subscriptions.filter(task => task.qqLocal && edits.has(task.keyword))
       const staged = stageKeywords(this.state, edits)
+      for (const task of staged.next.subscriptions) {
+        if (adopted.some(old => old.id === task.id)) delete task.qqLocal
+      }
       if (favorites) staged.next.favorites = [...this.state.favorites, ...favorites]
       try {
         await this.store.save(staged.next)
@@ -249,6 +257,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
         throw new Error(`存档写入失败，未合并任务。备份已保存至 ${backupPath}`, { cause: error })
       }
       staged.publish()
+      for (const task of adopted) delete task.qqLocal
       if (favorites) this.state.favorites.push(...favorites)
       for (const id of staged.reset) {
         this.pendingOffline.delete(id)
@@ -406,7 +415,7 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     const timer = this.timers.get(id)
     if (timer) clearTimeout(timer)
     this.timers.delete(id)
-    this.recordLog('info', `已取消关键词监控：${removed.keyword}${removeRelatedItems ? '，并清理关联商品动态。' : '。'}`)
+    this.recordLog('info', `已取消关键词监控：${removed.qqLocal ? '本机关键词' : removed.keyword}${removeRelatedItems ? '，并清理关联商品动态。' : '。'}`)
     await this.persistAndEmit()
     this.emit('configChanged')
     return this.snapshot()
@@ -456,24 +465,41 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
     return this.updateSettings(patch)
   }
 
-  async saveQQBot(bot: QQBotAccount): Promise<void> {
+  async setQQFeature(enabled: boolean): Promise<AppSnapshot> {
     while (this.configWrite) await this.configWrite
+    if (this.state.settings.qqFeatureEnabled !== enabled) {
+      // Never inherit consent from a legacy archive or a previous activation.
+      const qqBots = this.state.settings.qqBots.map(bot => ({ ...bot, enabled: false }))
+      await this.commitSettings({ qqFeatureEnabled: enabled, qqBots, qqBotEnabled: false })
+    }
+    return this.snapshot()
+  }
+
+  async saveQQBot(bot: QQBotAccount, valid = () => true): Promise<void> {
+    while (this.configWrite) await this.configWrite
+    if (!valid()) throw new Error('QQ 连接已关闭')
     const accounts = [...this.state.settings.qqBots]
     const index = accounts.findIndex(entry => entry.id === bot.id)
     if (index < 0) accounts.push(bot)
     else accounts[index] = bot
-    await this.updateSettings({ qqBots: accounts })
+    await this.commitSettings({ qqBots: accounts })
   }
 
-  async subscribeQQ(target: QQBotTarget, entry: QQBotKeyword): Promise<boolean> {
+  async subscribeQQ(target: QQBotTarget, entry: QQBotKeyword, valid = () => true, replaceExclusions = false): Promise<boolean> {
     while (this.configWrite) await this.configWrite
+    if (!valid()) throw new Error('QQ 连接已关闭')
     const qqBots = structuredClone(this.state.settings.qqBots)
-    const recipient = qqBots.find(bot => bot.id === target.botId)?.targets.find(row => row.id === target.id)
+    const recipient = qqBots.find(bot => bot.id === target.botId)?.targets.find(row => row.type === target.type && row.targetId.trim() === target.targetId.trim())
     if (!recipient?.label.trim()) throw new Error('QQ 订阅目标不存在或尚未绑定')
     const matches = (row: { keyword: string }) => row.keyword.toLowerCase() === entry.keyword.toLowerCase()
-    const subscribed = recipient.keywords.some(matches)
+    const subscribed = recipient.keywords.find(matches)
     const task = this.state.subscriptions.some(matches) ? undefined : this.makeSubscription({ keyword: entry.keyword })
-    if (!task && subscribed) return false
+    if (task) {
+      task.qqLocal = true
+      exportKeywords([task])
+    }
+    if (!task && subscribed && !replaceExclusions) return false
+    if (subscribed && replaceExclusions) subscribed.excludeKeywords = entry.excludeKeywords
     if (!subscribed) recipient.keywords.push(entry)
     await this.commitSettings({ qqBots }, task)
     return true
@@ -690,7 +716,8 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
         this.state.recentItems = this.retainRecentItems(recent)
         accepted.add(item)
         if (item.discoveryType === 'offline' || item.discoveryType === 'baseline') return
-        const plan = planListing(this.state.listingDeliveries, item, this.activeSettings(), subscription.windowsNotificationsEnabled)
+        const plan = planListing(this.state.listingDeliveries, item,
+          this.state.settings.qqFeatureEnabled ? this.state.settings : this.activeSettings(), subscription.windowsNotificationsEnabled)
         if (plan.announce) {
           this.recordLog('info', `${item.discoveryType === 'new' ? '发现上新' : '旧商品更新'}：${subscription.keyword} · ${item.name}${item.updateSummary ? '（' + item.updateSummary + '）' : ''}`)
           if (item.timing) item.timing.alertAt = Date.now()
@@ -812,6 +839,9 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   }
 
   private recordLog(level: LogLevel, message: string): void {
+    for (const task of this.state.subscriptions) {
+      if (task.qqLocal && task.keyword) message = message.replaceAll(task.keyword, '本机关键词')
+    }
     this.state.logs.unshift({ id: randomUUID(), timestamp: Date.now(), level, message })
     if (this.state.logs.length > MAX_LOG_ENTRIES) this.state.logs.length = MAX_LOG_ENTRIES
   }

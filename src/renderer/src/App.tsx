@@ -5,6 +5,7 @@ import {
   Activity,
   Bell,
   BellOff,
+  Bot,
   Heart,
   LayoutDashboard,
   Palette,
@@ -20,6 +21,7 @@ import type { NetworkRoute } from '../../shared/network'
 import { MonitorWorkspace } from './MonitorWorkspace'
 import { Favorites } from './Catalog'
 import { Preferences } from './Preferences'
+import { QQPage } from './QQPage'
 import { EmptyState, Modal, ThemePicker } from './Controls'
 import { GooglePanel } from './GooglePanel'
 import { SoftwareUpdate } from './SoftwareUpdate'
@@ -28,6 +30,7 @@ import { ExchangeProvider, RateButton } from './ExchangeRate'
 const pages = {
   dashboard: { label: '监控面板', icon: LayoutDashboard },
   favorites: { label: '我的收藏', icon: Heart },
+  qq: { label: 'QQ 机器人', icon: Bot },
   logs: { label: '运行日志', icon: ScrollText },
   settings: { label: '偏好设置', icon: Settings }
 }
@@ -214,6 +217,7 @@ export function App(): JSX.Element {
         </div>
         <nav aria-label="主导航">
           {(Object.keys(pages) as (keyof typeof pages)[]).map((key) => {
+            if (key === 'qq' && !settings.qqFeatureEnabled) return null
             const { icon: Icon, label } = pages[key]
             return (
               <button key={key} aria-current={page === key ? 'page' : undefined} onClick={() => setPage(key)}>
@@ -248,6 +252,7 @@ export function App(): JSX.Element {
       <main className={'content ' + page} key={page}>
         {page === 'dashboard' && <MonitorWorkspace snapshot={snapshot} action={action} setNotice={setNotice} />}
         {page === 'favorites' && <Favorites snapshot={snapshot} action={action} />}
+        {page === 'qq' && settings.qqFeatureEnabled && <QQPage notice={setNotice} />}
         {page === 'logs' && <LogPanel logs={snapshot.logs} />}
         {page === 'settings' && (
           <Preferences

@@ -1,5 +1,5 @@
 import { useEffect, useState, type JSX, type ReactNode } from 'react'
-import { Bell, Globe, Palette, Plus, Settings2, Smartphone, X } from 'lucide-react'
+import { Bell, Globe, Palette, Plus, SlidersHorizontal, Settings2, Smartphone, X } from 'lucide-react'
 import type {
   AppSnapshot,
   BarkConfig,
@@ -221,7 +221,8 @@ const sections = {
   general: { label: '常规与轮询', icon: Settings2 },
   desktop: { label: '桌面通知', icon: Bell },
   bark: { label: 'Bark 手机推送', icon: Smartphone },
-  theme: { label: '外观主题', icon: Palette }
+  theme: { label: '外观主题', icon: Palette },
+  personalization: { label: '个性配置', icon: SlidersHorizontal }
 }
 
 export function Preferences({
@@ -382,6 +383,16 @@ export function Preferences({
           <div hidden={section !== 'bark'}>
             {barkConfig && <BarkSettingsPanel config={barkConfig} onChange={setBarkConfig} onNotice={setNotice} />}
           </div>
+          <section className="settings-panel" hidden={section !== 'personalization'}>
+            <h2>个性配置</h2>
+            <Setting label="QQ 机器人" detail="在顶部显示独立页面。每次打开后需逐个启用账号。关闭会立即断开全部连接，保留本机账号、绑定和订阅。">
+              <label className="switch">
+                <input type="checkbox" aria-label="QQ 机器人" checked={snapshot.settings.qqFeatureEnabled === true}
+                  onChange={event => void action(window.qqBots.toggle(event.target.checked))} />
+                <span />
+              </label>
+            </Setting>
+          </section>
           <section className="settings-panel appearance" hidden={section !== 'theme'}>
             <h2>外观主题</h2>
             <p>选择主题后立即应用，重启后保留。</p>

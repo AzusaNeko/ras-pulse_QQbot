@@ -9,7 +9,7 @@ export type QQKeywordCommand =
 
 /** Parses the Chinese and concise English commands accepted by the QQ bot. */
 export function parseQQKeywordCommand(content: string): QQKeywordCommand | undefined {
-  const value = content.replace(/<@!?(?:\\d+)>/g, '').trim()
+  const value = content.replace(/<@!?\d+>/g, '').trim()
   if (!value) return undefined
   const bind = /^(?:\/)?(?:绑定|绑定名称|绑定昵称|绑定群名|bind)\s+(.+)$/i.exec(value)
   if (bind?.[1].trim()) return { type: 'bind', name: bind[1].trim() }
@@ -37,7 +37,7 @@ export function parseQQKeywordCommand(content: string): QQKeywordCommand | undef
 
 export function qqKeywordHelp(): string {
   return [
-    '【Ras Pulse 指令帮助】',
+    '【Mercari Pulse 指令帮助】',
     '',
     '/bind 名称',
     '功能：绑定当前私聊或群聊。完成绑定后才能订阅、管理关键词和接收推送。',

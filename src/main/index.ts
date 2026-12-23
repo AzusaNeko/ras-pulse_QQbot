@@ -14,6 +14,7 @@ import { MonitorEngine } from './monitor-engine'
 import { GoogleAccount } from './google-auth'
 import { clientLoader } from './google-client'
 import { googleSystemFetch } from './google-network'
+import { registerQQ } from './qq-ipc'
 import { registerKeywordIpc } from './keyword-ipc'
 import { ExchangeRates } from './exchange-rate'
 import { displayUpdate, notificationPrice } from '../shared/exchange-rate'
@@ -418,9 +419,13 @@ app.whenReady().then(async () => {
     broadcast({ type: 'snapshot', snapshot })
   })
   engine.on('newItem', item => broadcast({ type: 'new-item', item }))
+  const qq = registerQQ(engine, new SecretStore(join(userData, 'qqbot-secret.dat')), () => window,
+    () => broadcast({ type: 'qq-config' }))
+  app.once('before-quit', () => qq.stop())
   engine.on('delivery', (item, plan) => {
     const settings = engine.settings()
     if (plan.desktop) void showProductNotification(item, settings)
+    if (plan.bots.length) qq.deliver(item, plan.bots)
     if (plan.devices.length) {
       void barkNotifier.sendItem(item, { ...settings.bark, devices: plan.devices }, priceView(settings)).catch(() => {
         void engine.recordDiagnostic('warn', 'Bark 手机推送发生未预期错误，已停止本次发送。')
