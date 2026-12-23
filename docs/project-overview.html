@@ -19,7 +19,7 @@
 <body>
   <main>
     <header class="hero">
-      <p class="eyebrow">MERCARI PULSE · PROJECT OVERVIEW</p>
+      <p class="eyebrow">MERCARI PULSE · 5.0.7 本地开发中 · 尚未发布</p>
       <h1>不错过每一次上新</h1>
       <p>面向日本 Mercari 的低延迟桌面关键词监控工具。通过关键词监控、收藏跟踪、Windows 通知与 QQ 机器人订阅，把商品发现、筛选和提醒汇集到一个本地桌面应用中。</p>
       <div class="chips"><span class="chip">Electron + React</span><span class="chip">100 ms 起轮询</span><span class="chip">Windows 通知</span><span class="chip">QQ 群 / 私聊</span><span class="chip">本地加密密钥</span></div>
@@ -32,9 +32,14 @@
         <article class="card"><div class="icon">↻</div><h3>新商品与旧商品更新</h3><p>商品 ID 去重后识别真实上新；可选跟踪已存在商品的价格、状态、图片和名称编辑，并标注更新原因。</p></article>
         <article class="card"><div class="icon">♥</div><h3>收藏状态追踪</h3><p>支持从动态或链接/ID 添加收藏；定期检查降价、涨价、售出状态和详情变化，售出后停止重复检查。</p></article>
         <article class="card"><div class="icon">▣</div><h3>商品动态管理</h3><p>按关键词分类浏览，区分直售、拍卖、已售和离线期间上新；每关键词保留 200 条、全部视图保留 300 条。</p></article>
-        <article class="card"><div class="icon">Q</div><h3>QQ 精准订阅</h3><p>支持多个机器人、普通群与私聊。用户绑定后拥有独立关键词和屏蔽词，只接收自己订阅的商品。</p></article>
+        <article class="card"><div class="icon">Q</div><h3>可选 QQ 订阅</h3><p>默认隐藏并停用。可添加多个机器人账号，按群聊或私聊分别设置订阅和屏蔽词。</p></article>
         <article class="card security"><div class="icon">◆</div><h3>本地安全运行</h3><p>AppSecret 使用 Windows DPAPI 保存；渲染层隔离 Node.js，外部商品链接须验证后才会打开。</p></article>
       </div>
+    </section>
+
+    <section>
+      <h2>任务列表高度</h2>
+      <p class="intro">在「统一管理」中，默认的「自动适应窗口高度」会利用 4K 大窗口的可用空间。选择「自定义条数」可将可见任务上限设为 1～10 条。窗口较小时滚动查看，监控数量不受影响。旧版的 5 条设置会改为自动，其他有效条数保留。若希望继续限制为 5 条，升级后重新选一次即可。</p>
     </section>
 
     <section>
@@ -43,7 +48,9 @@
     </section>
 
     <section>
-      <h2>QQ 机器人指令</h2><p class="intro">在私聊中直接发送，或在群聊中 @ 机器人后发送。未绑定时必须先绑定名称。</p>
+      <h2>QQ 机器人指令</h2>
+      <p class="intro">在「偏好设置 → 个性配置」打开「QQ 机器人」。进入顶部同名页面，选择已有账号或添加并保存新账号，核对推送目标后点击「启用账号」。连接后在私聊中直接发送指令，或在群聊中先 @ 机器人。</p>
+      <p class="intro">关闭总开关会断开所有账号并隐藏页面，保留本机配置。重新打开后需逐个启用账号。QQ 账号、绑定、会话订阅和标为「仅本机」的专用任务不随 Google 账号同步。</p>
       <ul class="list"><li><strong><code>/bind 名称</code></strong>：绑定或修改当前私聊/群聊的显示名称。</li><li><strong><code>/add 关键词</code></strong>：订阅关键词；可追加 <code>exclude 屏蔽词</code>。</li><li><strong><code>/remove 关键词</code></strong>：移除当前会话订阅的关键词。</li><li><strong><code>/list</code> / <code>/clear confirm</code> / <code>/help</code>：查看、确认清空和获取帮助。</li></ul>
     </section>
 
