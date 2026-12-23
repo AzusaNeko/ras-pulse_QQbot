@@ -5,6 +5,7 @@ import type { PreferencePatch, BulkSubscriptionPatch, MercariItem, MonitorEvent,
 
 contextBridge.exposeInMainWorld('mercariPulse', {
   getAppVersion: () => ipcRenderer.invoke('app:get-version'),
+  getExchangeRate: (manual = false) => ipcRenderer.invoke('exchange:read', manual),
   getUpdateState: () => ipcRenderer.invoke('app:update', 'status'),
   runUpdate: (action: UpdateAction) => ipcRenderer.invoke('app:update', action),
   onUpdateState: (listener: (state: AppUpdateState) => void) => {

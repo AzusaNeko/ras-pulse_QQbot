@@ -269,6 +269,7 @@ export interface MonitorEvent {
 
 export interface MercariPulseApi {
   getAppVersion(): Promise<string>
+  getExchangeRate(manual?: boolean): Promise<import('./exchange-rate').RateState>
   getUpdateState(): Promise<AppUpdateState>
   runUpdate(action: UpdateAction): Promise<void>
   onUpdateState(listener: (state: AppUpdateState) => void): () => void

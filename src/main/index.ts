@@ -15,6 +15,8 @@ import { GoogleAccount } from './google-auth'
 import { clientLoader } from './google-client'
 import { googleSystemFetch } from './google-network'
 import { registerKeywordIpc } from './keyword-ipc'
+import { ExchangeRates } from './exchange-rate'
+import { notificationPrice } from '../shared/exchange-rate'
 import { registerUpdateIpc } from './update-ipc'
 import { JsonStore } from './store'
 import { SecretStore } from './secret-store'
@@ -28,6 +30,7 @@ const MARKET_PARTITION = 'mercari-monitor'
 let network: MercariNetwork
 let barkSecretStore: SecretStore
 let barkNotifier: BarkNotifier
+let exchange: ExchangeRates
 const activeNotifications = new Set<Notification>()
 const imageToastWindows = new Set<BrowserWindow>()
 
@@ -99,7 +102,8 @@ function showFavoriteNotification(update: FavoriteUpdate, settings: AppSettings)
   const details = [
     update.sold ? '商品已售出' : '',
     update.stockChange === 'outOfStock' ? '暂时缺货' : update.stockChange === 'restocked' ? '恢复在售' : '',
-    update.priceChanged ? `价格变为 ¥${update.favorite.price.toLocaleString('ja-JP')}` : ''
+    update.priceChanged ? (settings.notificationIncludePrice
+      ? '价格变为 ' + notificationPrice(update.favorite.price, exchange.snapshot()) : '商品价格已变化') : ''
   ].filter(Boolean).join(' · ')
   const item: MercariItem = { ...update.favorite, detectedAt: Date.now(), subscriptionId: 'favorite', keyword: '收藏' }
   if (settings.notificationIncludeImage && isSupportedMercariImageUrl(item.thumbnail)) showImageToast(item, settings, item.thumbnail, false, details)
@@ -140,7 +144,7 @@ function showImageToast(item: MercariItem, settings: AppSettings, imageUrl: stri
   imageToastWindows.add(toast)
   const title = escapeHtml(favoriteDetails ? '收藏变化 · ' + favoriteDetails : `${isTest ? '测试通知' : isUpdated ? '旧商品更新' : '发现上新'} · ${item.keyword}`)
   const name = escapeHtml(settings.notificationIncludeName ? item.name : '检测到新商品')
-  const priceText = settings.notificationIncludePrice ? escapeHtml(`¥${item.price.toLocaleString('ja-JP')}`) : ''
+  const priceText = settings.notificationIncludePrice ? escapeHtml(notificationPrice(item.price, exchange.snapshot())) : ''
   const url = escapeHtml(item.url)
   const thumbnail = imageUrl ? escapeHtml(imageUrl) : ''
   const updateSummary = isUpdated ? escapeHtml(item.updateSummary ?? '卖家编辑了商品信息') : ''
@@ -159,8 +163,8 @@ function showImageToast(item: MercariItem, settings: AppSettings, imageUrl: stri
     .name{font-size:14px;font-weight:600;line-height:1.4;margin:7px 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
     .update{color:${light ? '#a35c0d' : '#ffc070'};margin-bottom:5px}
     .bottom{display:flex;align-items:center;justify-content:space-between}
-    .price{font-size:17px}
-    .hint{opacity:.75;font-size:12px}
+    .price{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .hint{opacity:.75;font-size:12px;flex:none}
     button{position:absolute;top:10px;right:10px;background:transparent;border:none;border-radius:50%;width:25px;height:25px;color:inherit;cursor:pointer;font-size:18px}
     button:hover{background:#81909c30}
   </style></head><body>
@@ -273,6 +277,11 @@ function createTray(): void {
 
 function registerIpc(): void {
   ipcMain.handle('app:get-version', () => app.getVersion())
+  ipcMain.handle('exchange:read', (event, manual: unknown) => {
+    if (!window || window.isDestroyed() || event.sender !== window.webContents ||
+        event.senderFrame !== window.webContents.mainFrame) throw new Error('请在主窗口查看汇率')
+    return exchange.read(manual === true, !window.isVisible() || window.isMinimized())
+  })
   registerUpdateIpc(() => window, () => engine.saveBeforeUpdate())
   ipcMain.handle('monitor:snapshot', () => engine.snapshot())
   const google = new GoogleAccount(
@@ -364,6 +373,7 @@ function registerIpc(): void {
 app.whenReady().then(async () => {
   if (!hasSingleInstanceLock) return
   const userData = app.getPath('userData')
+  exchange = new ExchangeRates((url, init) => net.fetch(url, init), join(userData, 'jpy-cny.json'))
   barkSecretStore = new SecretStore(join(userData, 'bark-device-keys.dat'), 'Bark 设备密钥')
   network = new MercariNetwork(
     session.fromPartition(MARKET_PARTITION),
@@ -407,7 +417,7 @@ app.whenReady().then(async () => {
     const settings = engine.settings()
     if (plan.desktop) void showProductNotification(item, settings)
     if (plan.devices.length) {
-      void barkNotifier.sendItem(item, { ...settings.bark, devices: plan.devices }).catch(() => {
+      void barkNotifier.sendItem(item, { ...settings.bark, devices: plan.devices }, exchange.snapshot()).catch(() => {
         void engine.recordDiagnostic('warn', 'Bark 手机推送发生未预期错误，已停止本次发送。')
       })
     }
@@ -417,7 +427,7 @@ app.whenReady().then(async () => {
     broadcast({ type: 'favorite-update', favoriteUpdate })
     const settings = engine.settings()
     if (settings.notificationsEnabled) showFavoriteNotification(favoriteUpdate, settings)
-    void barkNotifier.sendFavoriteUpdate(favoriteUpdate, settings.bark).catch(() => {
+    void barkNotifier.sendFavoriteUpdate(favoriteUpdate, settings.bark, exchange.snapshot()).catch(() => {
       void engine.recordDiagnostic('warn', 'Bark 手机推送发生未预期错误，已停止本次发送。')
     })
   })

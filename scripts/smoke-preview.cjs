@@ -24,6 +24,8 @@ function mainModules() {
       resolveDir: root,
       contents: `
         export { MonitorEngine } from './src/main/monitor-engine'
+        export { ExchangeRates } from './src/main/exchange-rate'
+        export { yuanAmount } from './src/shared/exchange-rate'
         export { SecretStore } from './src/main/secret-store'
         export { JsonStore } from './src/main/store'
         export { encryptBackup, openBackup } from './src/main/google-backup'
@@ -147,6 +149,15 @@ function setupIpc(registerKeywordIpc) {
   })
   ipcMain.handle('shell:open-external', (_, url) => { opened.push(url) })
   ipcMain.handle('network:route', () => 'system')
+  const liveRates = process.argv.includes('--live-rates')
+  const rates = new modules.ExchangeRates((url, init) => require('electron').net.fetch(url, init),
+    join(profile, 'jpy-cny.json'))
+  let simulatedRate = 4.25
+  ipcMain.handle('exchange:read', async (_, manual) => {
+    if (liveRates) return rates.read(manual)
+    if (manual) simulatedRate = 4.1
+    return { quote: { per100: simulatedRate, checkedAt: Date.now(), publishedAt: Date.now() } }
+  })
   ipcMain.handle('bark:get-config', () => null)
   ipcMain.handle('app:get-version', () => require('../package.json').version)
   const send = data => win.webContents.send('monitor:event', data)
@@ -274,7 +285,7 @@ async function keywords(store) {
 async function sharedListings(state) {
   const tasks = state.subscriptions.slice(0, 2)
   const ids = ['m80000000001', 'm80000000002']
-  const thumbnail = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='
+  const thumbnail = 'data:image/svg+xml;base64,' + fs.readFileSync(join(root, 'docs/site/camera.svg')).toString('base64')
   state.recentItems = ids.flatMap((id, index) => tasks.map(task => ({
     id, name: '胶片相机与手动镜头套装 ' + (index + 1), price: 5000 + index * 100, status: 'ON_SALE',
     detectedAt: Date.now(), keyword: task.keyword, subscriptionId: task.id,
@@ -285,6 +296,42 @@ async function sharedListings(state) {
   const labels = () => js('[...document.querySelectorAll(".product .match-labels")].map(row => [...row.children].map(tag => tag.innerText))')
   const dismiss = '.product .dismiss'
   await until(async () => (await cards()) === 2, 'merged cards')
+  await until(() => has('.rate-trigger', '100 日元'), 'rate loaded')
+  const original = await js(query('.product-price strong') + '.innerText')
+  assert.equal(original, '¥5,000')
+  const liveRates = process.argv.includes('--live-rates')
+  const expected = () => liveRates ? JSON.parse(fs.readFileSync(join(profile, 'jpy-cny.json'), 'utf8')) : { per100: 4.25 }
+  assert.ok(await has('.product-price > .yuan-price', modules.yuanAmount(5000, expected()) + ' 元'))
+  assert.ok(await js('document.querySelector(".statusbar").scrollWidth <= document.querySelector(".statusbar").clientWidth'))
+  await click('.rate-trigger')
+  await until(() => has('.rate-result output', modules.yuanAmount(1000, expected()) + ' 元'), 'calculator default')
+  await js(`(() => {
+    const el = document.querySelector('#yen-input')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'12,800')
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await until(() => has('.rate-result output', modules.yuanAmount(12800, expected()) + ' 元'), 'JPY input')
+  await capture('yen-calculator')
+  if (!liveRates) {
+    await click('.rate-panel .secondary-button')
+    await until(() => has('.rate-result output', '524.80 元'), 'manual rate refresh')
+    assert.ok(await has('.product-price > .yuan-price', '205.00 元'))
+    assert.ok(await has('.product-price strong', original))
+  } else console.log('Live CNY quote from Bank of China:', expected())
+  await click('dialog[aria-label="日元换算"] [aria-label="关闭"]')
+  await click('.new-task')
+  await js(`(() => {
+    const inputs = document.querySelectorAll('.add-monitor .field-grid input[type=number]')
+    for (let i = 0; i < 2; i++) {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(inputs[i], (i+1)*1000)
+      inputs[i].dispatchEvent(new Event('input', { bubbles: true }))
+    }
+  })()`)
+  await until(() => js('document.querySelectorAll(".add-monitor .yuan-price").length === 2'), 'price filter estimates')
+  assert.deepEqual(await js('[...document.querySelectorAll(".add-monitor .field-grid input[type=number]")].slice(0,2).map(el => el.value)'), ['1000','2000'])
+  await capture('price-filter')
+  await click('dialog[aria-label="新增监控"] [aria-label="关闭"]')
+  console.log('Yen rate, CNY price and calculator passed')
   const names = tasks.map(task => task.keyword)
   assert.deepEqual(await labels(), [names, names])
   await capture('dedup-grid')
@@ -302,6 +349,7 @@ async function sharedListings(state) {
   await click('.all-tasks')
   await click('button[title="列表视图"]')
   assert.equal(await cards(), 2)
+  assert.ok(await has('.list .yuan-price', '元'))
   assert.deepEqual(await labels(), [names])
   await capture('dedup-list')
   await click('.product:nth-child(2) .dismiss')
@@ -339,6 +387,10 @@ async function favorites(state) {
   assert.ok(await js(query(first) + '.disabled'))
   requests[0].resolve({ ...requests[0].item, price: 1500 })
   await until(() => has('.auction .product-price', '涨价'), 'auction price change')
+  assert.ok(await has('.auction .product-price > .yuan-price', '元'))
+  assert.ok(await has('.auction .increase .yuan-price', '元'))
+  assert.ok(await has('.auction small .yuan-price', '元'))
+  await capture('favorite-yuan')
   assert.ok(await summary('已过期 0'))
   assert.equal(engine.snapshot().favorites[0].price, 1500)
 
@@ -498,7 +550,7 @@ async function run() {
   assert.equal((await store.load()).settings.qqBots[0].id, 'preserved')
   assert.deepEqual(engine.snapshot().settings.qqBots, [])
   assert.deepEqual(blocked, [])
-  console.log('Offline preview smoke passed')
+  console.log('Preview smoke passed')
 }
 
 setTimeout(() => { console.error('Preview test timed out'); app.exit(1) }, 60000).unref()

@@ -7,7 +7,7 @@ const { join } = require('node:path')
 const { setTimeout: delay } = require('node:timers/promises')
 
 const out = join(__dirname, '..', 'out')
-const profile = join(__dirname, '..', 'node_modules', '.cache', 'catalog-test')
+const profile = join(process.env.MERCARI_PREVIEW_DIR || join(__dirname, '..', 'node_modules', '.cache'), 'catalog-test')
 mkdirSync(profile, { recursive: true })
 app.setPath('userData', profile)
 
@@ -35,6 +35,7 @@ async function run() {
   ipcMain.handle('shell:open-external', (_, url) => { opened.push(url) })
   ipcMain.handle('app:update', (_, action) => { assert.equal(action, 'status'); return { phase: 'idle' } })
   ipcMain.handle('google:status', () => ({ revision: 0 }))
+  ipcMain.handle('exchange:read', () => ({ quote: { per100: 4.25, publishedAt: Date.now(), checkedAt: Date.now() } }))
   const win = new BrowserWindow({
     show: false, width: 1180, height: 780,
     webPreferences: { preload: join(out, 'preload/index.cjs'), offscreen: true, backgroundThrottling: false }
@@ -78,7 +79,8 @@ async function run() {
     await click('article .latency', 1)
     await click('article .update-text', 0)
     await click('article strong', 1)
-    assert.deepEqual(opened, [...urls, ...urls], view)
+    await click('article .yuan-price', 0)
+    assert.deepEqual(opened, [...urls, ...urls, urls[0]], view)
 
     opened.length = 0
     await click('button[title="收藏并监控状态"]', 0)

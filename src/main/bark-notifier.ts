@@ -1,4 +1,5 @@
 import { buildBarkPushUrl } from './bark-config'
+import { notificationPrice, type RateState } from '../shared/exchange-rate'
 import type { BarkDevice, BarkSettings, FavoriteUpdate, LogLevel, MercariItem } from '../shared/types'
 import { isSupportedMercariImageUrl } from './mercari-item-url'
 import type { FetchLike } from './mercari-client'
@@ -37,9 +38,9 @@ function price(value: number): string {
   return `¥${value.toLocaleString('ja-JP')}`
 }
 
-export function buildBarkItemPayload(item: MercariItem, settings: BarkSettings, isTest = false): BarkPayload {
+export function buildBarkItemPayload(item: MercariItem, settings: BarkSettings, isTest = false, rate?: RateState): BarkPayload {
   const eventTitle = item.discoveryType === 'updated' ? '旧商品更新' : '发现上新'
-  const lines = [item.name, price(item.price)]
+  const lines = [item.name, notificationPrice(item.price, rate)]
   if (item.updateSummary) lines.push(`更新：${item.updateSummary}`)
   return {
     title: `${isTest ? '测试 · ' : ''}${eventTitle} · ${item.keyword}`,
@@ -51,8 +52,8 @@ export function buildBarkItemPayload(item: MercariItem, settings: BarkSettings, 
   }
 }
 
-export function buildBarkFavoritePayload(update: FavoriteUpdate, settings: BarkSettings): BarkPayload {
-  const lines = [update.favorite.name, price(update.favorite.price)]
+export function buildBarkFavoritePayload(update: FavoriteUpdate, settings: BarkSettings, rate?: RateState): BarkPayload {
+  const lines = [update.favorite.name, notificationPrice(update.favorite.price, rate)]
   const changes = [
     update.sold ? '商品已售出' : '',
     update.stockChange === 'outOfStock' ? '暂时缺货' : update.stockChange === 'restocked' ? '恢复在售' : '',
@@ -82,14 +83,14 @@ export class BarkNotifier {
     private readonly timeoutMs = DEFAULT_TIMEOUT_MS
   ) {}
 
-  async sendItem(item: MercariItem, settings: BarkSettings): Promise<BarkBroadcastResult> {
+  async sendItem(item: MercariItem, settings: BarkSettings, rate?: RateState): Promise<BarkBroadcastResult> {
     if (!settings.enabled) return { delivered: 0, failed: 0, failures: [] }
-    return this.broadcast(buildBarkItemPayload(item, settings), settings)
+    return this.broadcast(buildBarkItemPayload(item, settings, false, rate), settings)
   }
 
-  async sendFavoriteUpdate(update: FavoriteUpdate, settings: BarkSettings): Promise<BarkBroadcastResult> {
+  async sendFavoriteUpdate(update: FavoriteUpdate, settings: BarkSettings, rate?: RateState): Promise<BarkBroadcastResult> {
     if (!settings.enabled) return { delivered: 0, failed: 0, failures: [] }
-    return this.broadcast(buildBarkFavoritePayload(update, settings), settings)
+    return this.broadcast(buildBarkFavoritePayload(update, settings, rate), settings)
   }
 
   async sendTest(device: BarkDevice, settings: BarkSettings, item?: MercariItem): Promise<void> {

@@ -28,6 +28,7 @@ import {
   ULTRA_FAST_INTERVAL_MS
 } from '../../shared/intervals'
 import { price, timeAgo, Modal, useViewChoice, type Action } from './Controls'
+import { Yuan } from './ExchangeRate'
 import { Catalog } from './Catalog'
 import { KeywordTransfer } from './KeywordTransfer'
 
@@ -363,7 +364,7 @@ function SubscriptionCard({
           {item.excludeKeyword && <p>排除词　{item.excludeKeyword}</p>}
           {(item.minPrice != null || item.maxPrice != null) && (
             <p>
-              价格　{item.minPrice ? price(item.minPrice) : '不限'} — {item.maxPrice ? price(item.maxPrice) : '不限'}
+              价格　{item.minPrice ? <>{price(item.minPrice)} <Yuan yen={item.minPrice} /></> : '不限'} — {item.maxPrice ? <>{price(item.maxPrice)} <Yuan yen={item.maxPrice} /></> : '不限'}
             </p>
           )}
           <div className="task-frequency">
@@ -536,7 +537,7 @@ function AddMonitor({
         )}
         <div className="field-grid">
           <label>
-            最低价
+            最低价（日元）{Number(minPrice) > 0 && <Yuan yen={Number(minPrice)} />}
             <input
               type="number"
               min="0"
@@ -546,7 +547,7 @@ function AddMonitor({
             />
           </label>
           <label>
-            最高价
+            最高价（日元）{Number(maxPrice) > 0 && <Yuan yen={Number(maxPrice)} />}
             <input
               type="number"
               min="0"

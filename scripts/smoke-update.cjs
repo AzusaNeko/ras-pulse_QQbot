@@ -121,6 +121,7 @@ async function run() {
   ipcMain.handle('app:get-version', () => app.getVersion())
   ipcMain.handle('google:status', () => ({ revision: 0 }))
   ipcMain.handle('network:route', () => 'system')
+  ipcMain.handle('exchange:read', () => ({ failed: true }))
   for (const name of ['bark:get-config']) ipcMain.handle(name, () => null)
   const compact = process.argv.includes('--compact')
   const options = { show: false, width: compact ? 940 : 1180, height: compact ? 640 : 780, useContentSize: true, webPreferences: {

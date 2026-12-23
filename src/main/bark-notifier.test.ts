@@ -34,6 +34,17 @@ function success(): Response {
 afterEach(() => vi.useRealTimers())
 
 describe('BarkNotifier', () => {
+  it('使用本机牌价显示估算人民币，日元价格和涨跌判断不变', () => {
+    const now = Date.now()
+    const rate = { quote: { per100: 4.159, publishedAt: now, checkedAt: now } }
+    expect(buildBarkItemPayload(item, settings, false, rate).body).toContain('¥12,800  约 532.35 元')
+    const update = { favorite: { ...item, previousPrice: 15000, addedAt: 1 }, priceChanged: true, sold: false }
+    const payload = buildBarkFavoritePayload(update, settings, rate)
+    expect(payload.body).toContain('约 532.35 元')
+    expect(payload.body).toContain('价格 ¥15,000 → ¥12,800')
+    expect(buildBarkFavoritePayload(update, settings, { failed: true }).body).not.toContain(' 元')
+  })
+
   it('全局关闭时不发送，设备关闭时只发送给启用设备', async () => {
     const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => success())
     const notifier = new BarkNotifier({ get: async (id) => `secret-${id}` }, fetchMock)

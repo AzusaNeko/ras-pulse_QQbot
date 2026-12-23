@@ -23,6 +23,7 @@ import { Preferences } from './Preferences'
 import { EmptyState, Modal, ThemePicker } from './Controls'
 import { GooglePanel } from './GooglePanel'
 import { SoftwareUpdate } from './SoftwareUpdate'
+import { ExchangeProvider, RateButton } from './ExchangeRate'
 
 const pages = {
   dashboard: { label: '监控面板', icon: LayoutDashboard },
@@ -194,6 +195,7 @@ export function App(): JSX.Element {
   const dialog = document.querySelector('dialog[open]')
   return (
     <div className={`app-shell theme-${theme}`} style={themeColors(theme) as CSSProperties}>
+      <ExchangeProvider>
       <div className="topbar">
         <div className="brand">
           <svg viewBox="0 0 36 36" fill="none" aria-hidden="true">
@@ -269,6 +271,7 @@ export function App(): JSX.Element {
             {problems} 个任务异常
           </button>
         )}
+        <RateButton />
         <button className="route" title="网络连接设置" onClick={() => setPage('settings')}>
           <Signal />
           {settings.network.mode === 'auto' ? '自动 · ' : ''}
@@ -285,6 +288,7 @@ export function App(): JSX.Element {
         </Modal>
       )}
       {dialog && toast ? createPortal(toast, dialog) : toast}
+      </ExchangeProvider>
     </div>
   )
 }

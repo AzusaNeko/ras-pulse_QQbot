@@ -4,6 +4,7 @@ import type { AppSnapshot, FavoriteItem, MercariItem } from '../../shared/types'
 import { isSoldMercariStatus, MERCARI_SHOPS_ITEM_TYPE } from '../../shared/mercari-status'
 import { favoriteLabel, favoriteStatus, freshnessLimit, stocks } from './favorite-status'
 import { EmptyState, price, timeAgo, useViewChoice, type Action } from './Controls'
+import { Yuan } from './ExchangeRate'
 
 function mercariTimestamp(value?: number): number | undefined {
   if (!value) return undefined
@@ -100,6 +101,7 @@ function ItemCard({
           <span className="product-price">
             {stock === 'unknown' && <small>{lastSuccess ? '上次' : '收藏时'}</small>}
             <strong>{price(item.price)}</strong>
+            <Yuan yen={item.price} />
             {listing && <span className={item.isAuction ? 'sale auction' : 'sale'}>{sale}</span>}
             {timing && (
               <span
@@ -113,11 +115,11 @@ function ItemCard({
             {saved && !!change && (
               <span className={change < 0 ? 'decrease' : 'increase'}>
                 {change < 0 ? <ArrowDownRight /> : <ArrowUpRight />}
-                {change < 0 ? '降价' : '涨价'} {price(Math.abs(change))}
+                {change < 0 ? '降价' : '涨价'} {price(Math.abs(change))} <Yuan yen={Math.abs(change)} />
               </span>
             )}
           </span>
-          {saved && !!change && <small>上次价格 {price(saved.previousPrice!)}</small>}
+          {saved && !!change && <small>上次价格 {price(saved.previousPrice!)} <Yuan yen={saved.previousPrice!} /></small>}
           {saved?.error && (
             <small className="warning" title={saved.error}>
               {saved.error}
