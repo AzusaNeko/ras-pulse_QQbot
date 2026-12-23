@@ -21,7 +21,7 @@ app.disableHardwareAcceleration()
 console.log('Artifacts:', profile)
 const live = process.argv.includes('--live-check')
 const target = require(join(asar, 'package.json')).version
-const current = live ? target : (target.includes('-') ? '0.4.87-preview.2' : '0.4.86')
+const current = live ? target : '0.4.87-preview.3'
 const filename = 'Mercari-Pulse-' + target + '-Setup.exe'
 const file = join(release, filename)
 const yaml = fs.readFileSync(join(release, 'latest.yml'), 'utf8')
@@ -33,7 +33,7 @@ async function simulate(client) {
   const base = '/AzusaNeko/ras-pulse_QQbot/releases'
   const tag = 'v' + target
   const atom = '<feed><entry><title>' + tag + '</title><link href="https://github.com' + base +
-    '/tag/' + tag + '"/><content>&lt;p&gt;新增软件内手动更新，保留跨关键词去重和极简白主题。&lt;/p&gt;</content></entry></feed>'
+    '/tag/' + tag + '"/><content>&lt;p&gt;轮询任务数支持不限数量，监控面板可直接导入和导出关键词。&lt;/p&gt;</content></entry></feed>'
   const executor = client.httpExecutor
   executor.request = async options => {
     requests++
@@ -151,8 +151,12 @@ async function run() {
     await capture('live')
     return
   }
-  await waitFor(() => contains('新增软件内手动更新'), 'release notes')
+  await waitFor(() => contains('轮询任务数支持不限数量'), 'release notes')
   assert.ok(await js('document.documentElement.scrollWidth <= innerWidth && document.querySelector(".software-update").scrollWidth <= document.querySelector(".software-update").clientWidth'))
+  const offer = await js('window.mercariPulse.getUpdateState()')
+  assert.equal(offer.version, target)
+  assert.equal(offer.phase, 'available')
+  if (!target.includes('-')) assert.equal(client.allowPrerelease, false)
   assert.equal(downloads, 0)
   await capture('available')
   const checks = requests
@@ -188,7 +192,7 @@ async function run() {
   await click('安装并重启')
   await waitFor(() => installs === 1, 'intercepted installer')
   assert.equal(saves, 1)
-  console.log('Passed: secondary window denied, top-right popup, manual check, preview fallback, notes, postpone, background download, hash verification, page return, cancel, save and intercepted install', { target, requests, downloads, prompts, saves, installs })
+  console.log('Passed: secondary window denied, top-right popup, manual check, release selection, notes, postpone, background download, hash verification, page return, cancel, save and intercepted install', { current, target, requests, downloads, prompts, saves, installs })
 }
 
 setTimeout(() => { console.error('Update smoke timed out'); app.exit(1) }, 90000).unref()
