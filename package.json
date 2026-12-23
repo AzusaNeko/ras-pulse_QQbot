@@ -41,7 +41,7 @@
       "artifactName": "Mercari-Pulse-${version}-Setup.${ext}"
     },
     "nsis": {
-      "include": "build/installer.nsh",
+      "include": "scripts/installer.nsh",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "deleteAppDataOnUninstall": false
