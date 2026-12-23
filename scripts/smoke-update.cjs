@@ -21,7 +21,7 @@ app.disableHardwareAcceleration()
 console.log('Artifacts:', profile)
 const live = process.argv.includes('--live-check')
 const target = require(join(asar, 'package.json')).version
-const current = live ? target : '5.0.0'
+const current = live ? target : '5.0.1'
 const filename = 'Mercari-Pulse-' + target + '-Setup.exe'
 const file = join(release, filename)
 const yaml = fs.readFileSync(join(release, 'latest.yml'), 'utf8')
@@ -33,7 +33,7 @@ async function simulate(client) {
   const base = '/AzusaNeko/ras-pulse_QQbot/releases'
   const tag = 'v' + target
   const atom = '<feed><entry><title>' + tag + '</title><link href="https://github.com' + base +
-    '/tag/' + tag + '"/><content>&lt;p&gt;应用内更新支持静默安装。&lt;/p&gt;</content></entry></feed>'
+    '/tag/' + tag + '"/><content>&lt;p&gt;自动清理重复安装包，支持 Google 账号和云端备份。&lt;/p&gt;</content></entry></feed>'
   const executor = client.httpExecutor
   executor.request = async options => {
     requests++
@@ -111,14 +111,14 @@ async function run() {
   })
   const mod = { exports: {} }
   new Function('require', 'module', outputFiles[0].text)(require, mod)
-  mod.exports.registerUpdateIpc(() => win, async () => { saves++ }, client)
+  mod.exports.registerUpdateIpc(() => win, async () => { saves++ }, client, profile)
   dialog.showMessageBox = async () => { prompts++; return { response: 1 } }
   ipcMain.handle('monitor:snapshot', () => ({
     subscriptions: [], initialSyncingSubscriptionIds: [], recentItems: [], globalRecentItems: [], favorites: [],
     settings: { theme: 'porcelain', network: { mode: 'system' }, defaultIntervalMs: 1000,
       maxFastSubscriptions: 1, maxUltraFastSubscriptions: 1, qqBots: [], subscriptionVisibleCount: 5 }
   }))
-  ipcMain.handle('app:get-version', () => current)
+  ipcMain.handle('app:get-version', () => app.getVersion())
   ipcMain.handle('google:status', () => ({ revision: 0 }))
   ipcMain.handle('network:route', () => 'system')
   for (const name of ['bark:get-config']) ipcMain.handle(name, () => null)
@@ -154,7 +154,7 @@ async function run() {
     await capture('live')
     return
   }
-  await waitFor(() => contains('应用内更新支持静默安装'), 'release notes')
+  await waitFor(() => contains('自动清理重复安装包'), 'release notes')
   assert.ok(await js('document.documentElement.scrollWidth <= innerWidth && document.querySelector(".software-update").scrollWidth <= document.querySelector(".software-update").clientWidth'))
   const offer = await js('window.mercariPulse.getUpdateState()')
   assert.equal(offer.version, target)
@@ -197,6 +197,40 @@ async function run() {
   assert.equal(command, client.installerPath)
   assert.deepEqual(args, ['--updated', '/S', '--force-run', '/D=' + dirname(app.getPath('exe'))])
   console.log('Passed: manual download and silent in-place restart', { current, target, requests, downloads, prompts, saves, installs, quits, args })
+
+  // Keep the real updater receipt and download, but simulate NSIS copying
+  // the installer into a private cache. Never touch the installed application.
+  const pending = dirname(client.installerPath)
+  const cacheDir = join(profile, 'mercari-pulse-updater')
+  assert.equal(pending, join(cacheDir, 'pending'))
+  const receipt = join(pending, 'update-info.json')
+  const base = join(cacheDir, 'installer.exe')
+  const map = join(cacheDir, 'current.blockmap')
+  const extraMap = join(pending, 'current.blockmap')
+  fs.copyFileSync(client.installerPath, base)
+  fs.copyFileSync(file + '.blockmap', map)
+  fs.copyFileSync(map, extraMap)
+  const bytes = path => fs.statSync(path).size
+  const freed = bytes(client.installerPath) + bytes(receipt) + bytes(extraMap)
+  function restart(version) {
+    ipcMain.removeHandler('app:update')
+    app.getVersion = () => version
+    const next = new NsisUpdater()
+    Object.defineProperty(next.app, 'baseCachePath', { value: profile })
+    mod.exports.registerUpdateIpc(() => win, async () => { throw Error('unexpected save') }, next, profile)
+    return win.loadFile(join(asar, 'out/renderer/index.html'))
+  }
+  await restart(current)
+  await waitFor(() => contains('检查更新'), 'old version loaded')
+  assert.ok(fs.existsSync(receipt) && fs.existsSync(client.installerPath))
+  await restart(target)
+  await waitFor(() => contains('检查更新'), 'updated version loaded')
+  await waitFor(() => !fs.existsSync(receipt), 'post-update cleanup')
+  assert.ok(!fs.existsSync(client.installerPath) && !fs.existsSync(extraMap))
+  assert.equal(bytes(base), bytes(file))
+  assert.deepEqual(fs.readFileSync(map), fs.readFileSync(file + '.blockmap'))
+  assert.equal(requests, checks)
+  console.log('Passed: old version retained download, new version removed pending duplicates and retained incremental base', { freed })
 }
 
 setTimeout(() => { console.error('Update smoke timed out'); app.exit(1) }, 90000).unref()

@@ -1,6 +1,5 @@
 import type { NsisUpdater, UpdateInfo } from 'electron-updater'
-import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
+import { installerHash } from './update-cache'
 import type { AppUpdateState, UpdateAction } from '../shared/app-update'
 
 export type UpdateClient = Pick<NsisUpdater,
@@ -116,9 +115,7 @@ export class ManualUpdate {
       this.set({ ...state, phase: 'installing' })
       try {
         // The user may have left the downloaded file in the cache for hours.
-        const hash = createHash('sha512')
-        for await (const chunk of createReadStream(this.installer)) hash.update(chunk)
-        if (hash.digest('base64') !== this.expectedHash) return this.fail('安装包校验失败，请从托盘退出软件，重新启动后再检查更新。')
+        if (await installerHash(this.installer) !== this.expectedHash) return this.fail('安装包校验失败，请从托盘退出软件，重新启动后再检查更新。')
         await this.beforeInstall()
         // The install button is the user's confirmation. Run NSIS silently and relaunch.
         client.quitAndInstall(true, true)

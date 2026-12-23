@@ -31,6 +31,22 @@ function storage(initial?: string) {
 }
 afterEach(() => vi.unstubAllGlobals())
 
+it('未配置桌面凭据时可查看本机登录状态，点登录后提示文件位置且不打开浏览器', async () => {
+  vi.resetModules()
+  vi.doMock('node:fs/promises', () => ({ readFile: async () => { throw new Error('ENOENT') } }))
+  try {
+    const { GoogleAccount: UnconfiguredAccount } = await import('./google-auth')
+    const open = vi.fn()
+    const account = new UnconfiguredAccount(storage(), open)
+    await expect(account.status()).resolves.toEqual({ email: undefined })
+    await expect(account.login()).rejects.toThrow('google-desktop.json')
+    expect(open).not.toHaveBeenCalled()
+  } finally {
+    vi.doUnmock('node:fs/promises')
+    vi.resetModules()
+  }
+})
+
 it('使用真实回环与 PKCE，拒绝错误 state，校验签名、nonce 和身份后只持久化刷新凭据', async () => {
   const keys = await generateKeyPair('RS256')
   const jwk = await exportJWK(keys.publicKey)
