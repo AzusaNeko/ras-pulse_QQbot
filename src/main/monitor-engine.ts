@@ -2,7 +2,7 @@ import { groupActivity, planListing, type ListingPlan } from './listing-delivery
 import { validateMode, titleMatches, modeNames } from '../shared/search-mode'
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
-import { preferenceKeys, type PreferencePatch, type QQBotAccount, type QQBotTarget, type QQBotKeyword } from '../shared/types'
+import { isVisibleTaskCount, preferenceKeys, type PreferencePatch, type QQBotAccount, type QQBotTarget, type QQBotKeyword } from '../shared/types'
 import type { AppSnapshot, AppSettings, BulkSubscriptionPatch, FavoriteUpdate, LogLevel, MercariItem, NewSubscription, Subscription } from '../shared/types'
 import { matchesExcludeKeyword } from './exclude-keywords'
 import type { ItemDetailSource, ItemSource } from './mercari-client'
@@ -482,6 +482,10 @@ export class MonitorEngine extends EventEmitter<EngineEvents> {
   async updateSettings(patch: Partial<AppSettings>): Promise<AppSnapshot> {
     while (this.configWrite) await this.configWrite
     if ('priceDisplay' in patch && !isPriceDisplay(patch.priceDisplay)) throw new Error('价格显示方式无效')
+    if ('subscriptionHeightMode' in patch && patch.subscriptionHeightMode !== 'auto' && patch.subscriptionHeightMode !== 'fixed')
+      throw new Error('任务列表高度模式无效')
+    if ('subscriptionVisibleCount' in patch && !isVisibleTaskCount(patch.subscriptionVisibleCount))
+      throw new Error('可见任务条数无效')
     const maxUltraFastSubscriptions = patch.maxUltraFastSubscriptions === undefined
       ? this.state.settings.maxUltraFastSubscriptions
       : normalizeSpeedQuota(patch.maxUltraFastSubscriptions)

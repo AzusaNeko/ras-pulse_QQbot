@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent, type JSX } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type JSX } from 'react'
 import {
   ArrowLeftRight,
   Ban,
@@ -12,6 +12,7 @@ import {
   Trash2
 } from 'lucide-react'
 import { modeNames, parseCategory, type SearchMode } from '../../shared/search-mode'
+import { maxVisibleTasks } from '../../shared/types'
 import type {
   AppSnapshot,
   BulkSubscriptionPatch,
@@ -262,6 +263,12 @@ function SubscriptionCard({
   const [addingExclusions, setAddingExclusions] = useState(false)
   const [excludeInput, setExcludeInput] = useState('')
   const [detailsExpanded, setDetailsExpanded] = useState(false)
+  const toggledCard = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    // Keep the toggled row in reach when a short fixed list grows or shrinks.
+    toggledCard.current?.scrollIntoView({ block: 'nearest' })
+    toggledCard.current = null
+  }, [detailsExpanded])
   const addExclude = (): void => {
     const existing = item.excludeKeyword
       .split(/[，,、\n]/)
@@ -348,7 +355,10 @@ function SubscriptionCard({
           className="icon-button details-toggle"
           title={detailsExpanded ? '收起任务设置' : '展开任务设置'}
           aria-expanded={detailsExpanded}
-          onClick={() => setDetailsExpanded((value) => !value)}
+          onClick={(event) => {
+            toggledCard.current = event.currentTarget.closest('article')
+            setDetailsExpanded((value) => !value)
+          }}
         >
           <ChevronDown />
         </button>
@@ -652,6 +662,8 @@ export function MonitorWorkspace({
     setPendingRemoval(null)
   }
   const add = () => setModal('add')
+  const { subscriptionHeightMode, subscriptionVisibleCount } = snapshot.settings
+  const fixedHeight = subscriptionHeightMode === 'fixed'
   return (
     <div className="workspace">
       <aside className="tasks">
@@ -681,7 +693,11 @@ export function MonitorWorkspace({
           全部动态<span>{snapshot.globalRecentItems.length}</span>
         </button>
         <div className="rail-scroll">
-          <div className="subscription-grid" style={{ maxHeight: snapshot.settings.subscriptionVisibleCount * 78 }}>
+          <div
+            className={fixedHeight ? 'subscription-grid fixed' : 'subscription-grid'}
+            style={{ '--task-limit': subscriptionVisibleCount } as CSSProperties}
+          >
+            {!snapshot.subscriptions.length && <p className="rail-empty">还没有监控任务</p>}
             {snapshot.subscriptions.map((item) => (
               <SubscriptionCard
                 key={item.id}
@@ -727,7 +743,6 @@ export function MonitorWorkspace({
               />
             ))}
           </div>
-          {!snapshot.subscriptions.length && <p className="rail-empty">还没有监控任务</p>}
         </div>
       </aside>
       <Catalog
@@ -758,32 +773,33 @@ export function MonitorWorkspace({
       {modal === 'bulk' && (
         <Modal title="统一管理" onClose={() => setModal(undefined)}>
           <KeywordTransfer />
-          <label className="task-height-control">
-            可见任务{' '}
-            <input
-              type="range"
-              min="1"
-              max="10"
-              value={snapshot.settings.subscriptionVisibleCount}
-              onChange={(event) =>
-                void action(window.mercariPulse.updateSettings({ subscriptionVisibleCount: Number(event.target.value) }))
-              }
-            />
-            <input
-              type="number"
-              min="1"
-              max="10"
-              value={snapshot.settings.subscriptionVisibleCount}
-              onChange={(event) =>
-                void action(
-                  window.mercariPulse.updateSettings({
-                    subscriptionVisibleCount: Math.max(1, Math.min(10, Number(event.target.value) || 1))
-                  })
-                )
-              }
-            />{' '}
-            条
-          </label>
+          <div className="task-height-control">
+            <label>
+              任务列表高度
+              <select
+                value={subscriptionHeightMode}
+                onChange={(event) => void action(window.mercariPulse.updateSettings({
+                  subscriptionHeightMode: event.target.value === 'fixed' ? 'fixed' : 'auto'
+                }))}
+              >
+                <option value="auto">自动适应窗口高度</option>
+                <option value="fixed">自定义条数</option>
+              </select>
+            </label>
+            <label>
+              可见任务上限
+              <select
+                disabled={!fixedHeight}
+                value={fixedHeight ? subscriptionVisibleCount : ''}
+                onChange={(event) => void action(window.mercariPulse.updateSettings({
+                  subscriptionVisibleCount: Number(event.target.value)
+                }))}
+              >
+                {!fixedHeight && <option value="">随窗口调整</option>}
+                {Array.from({ length: maxVisibleTasks }, (_, i) => <option key={i} value={i + 1}>{i + 1} 条</option>)}
+              </select>
+            </label>
+          </div>
           <BulkSubscriptionManager
             count={snapshot.subscriptions.length}
             onApply={async (patch) => {
