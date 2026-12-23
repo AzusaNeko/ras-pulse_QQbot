@@ -2,6 +2,11 @@ import { safeStorage } from 'electron'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
+function available() {
+  return safeStorage.isEncryptionAvailable() &&
+    !(process.platform === 'linux' && safeStorage.getSelectedStorageBackend?.() === 'basic_text')
+}
+
 /** Stores application secrets outside normal settings, encrypted with Windows DPAPI. */
 export class SecretStore {
   private writeQueue: Promise<void> = Promise.resolve()
@@ -18,7 +23,7 @@ export class SecretStore {
   async get(botId = 'legacy-default'): Promise<string | undefined> {
     const encrypted = (await this.readEncrypted())[botId]
     if (!encrypted) return undefined
-    if (!safeStorage.isEncryptionAvailable()) throw new Error(`Windows 安全存储不可用，无法读取${this.secretLabel}`)
+    if (!available()) throw new Error(`Windows 安全存储不可用，无法读取${this.secretLabel}`)
     try {
       return safeStorage.decryptString(Buffer.from(encrypted, 'base64'))
     } catch {
@@ -27,7 +32,7 @@ export class SecretStore {
   }
 
   async set(botId: string, value: string): Promise<void> {
-    if (!safeStorage.isEncryptionAvailable()) throw new Error(`Windows 安全存储不可用，无法保存${this.secretLabel}`)
+    if (!available()) throw new Error(`Windows 安全存储不可用，无法保存${this.secretLabel}`)
     const encrypted = safeStorage.encryptString(value).toString('base64')
     await this.mutate((entries) => { entries[botId] = encrypted })
   }

@@ -13,6 +13,13 @@ contextBridge.exposeInMainWorld('mercariPulse', {
     return () => ipcRenderer.removeListener('app:update-state', handler)
   },
   getSnapshot: () => ipcRenderer.invoke('monitor:snapshot'),
+  googleStatus: () => ipcRenderer.invoke('google:status'),
+  googleLogin: () => ipcRenderer.invoke('google:login'),
+  cancelGoogleLogin: () => ipcRenderer.invoke('google:cancel'),
+  googleLogout: () => ipcRenderer.invoke('google:logout'),
+  uploadBackup: (revision: number, favorites: boolean) => ipcRenderer.invoke('google:upload', revision, favorites),
+  listBackups: (revision: number) => ipcRenderer.invoke('google:list', revision),
+  previewBackup: (revision: number, id: string) => ipcRenderer.invoke('google:preview', revision, id),
   exportKeywordConfig: () => ipcRenderer.invoke('monitor:export-keywords'),
   previewKeywordConfig: () => ipcRenderer.invoke('monitor:preview-keywords'),
   mergeKeywordConfig: (token: string, choices: number[]) => ipcRenderer.invoke('monitor:merge-keywords', token, choices),

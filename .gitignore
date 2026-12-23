@@ -6,3 +6,5 @@ release/
 .DS_Store
 Thumbs.db
 
+google-desktop.json
+client_secret*.json
